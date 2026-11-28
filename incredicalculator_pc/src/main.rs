@@ -574,11 +574,19 @@ fn main() {
         back_ready: false,
     }));
 
-    let audio_handle =
-        rodio::DeviceSinkBuilder::open_default_sink().expect("Failed to open audio device");
-    let audio_player = rodio::Player::connect_new(&audio_handle.mixer());
-    audio_player.append(ShellAudioSource::new(shared_audio.clone()));
-    println!("Audio: culsynth double-buffer source started");
+    // Audio is optional (e.g. WSL without an audio device): run silently if unavailable.
+    let audio = match rodio::DeviceSinkBuilder::open_default_sink() {
+        Ok(handle) => {
+            let player = rodio::Player::connect_new(&handle.mixer());
+            player.append(ShellAudioSource::new(shared_audio.clone()));
+            println!("Audio: culsynth double-buffer source started");
+            Some((player, handle)) // tuple drops player before the device handle
+        }
+        Err(e) => {
+            eprintln!("Audio disabled: failed to open audio device: {e}");
+            None
+        }
+    };
 
     // -----------------------------------------------------------------------
     // Keyboard mapping
@@ -824,6 +832,5 @@ fn main() {
         );
     }
 
-    drop(audio_player);
-    drop(audio_handle);
+    drop(audio);
 }

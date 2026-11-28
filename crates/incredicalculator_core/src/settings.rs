@@ -237,6 +237,16 @@ impl SettingsMenu {
         self.value_input.clear();
     }
 
+    /// Whether holding `key` repeats it: moving through the list with 8/2,
+    /// or the arrows while editing a value.
+    pub fn key_repeats(&self, key: IcKey, ctx: &InputContext) -> bool {
+        if self.editing_value {
+            self.value_input.key_repeats(key, ctx)
+        } else {
+            matches!(key, IcKey::Num8 | IcKey::Num2)
+        }
+    }
+
     pub fn handle_key(
         &mut self,
         key: IcKey,

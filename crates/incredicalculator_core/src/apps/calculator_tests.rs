@@ -38,6 +38,7 @@ impl ShiftTapHarness {
             key_mode: self.key_mode,
             shift_engaged: shift_engaged && !self.shift_was_engaged,
             shift_disengaged: !shift_engaged && self.shift_was_engaged,
+            repeat: false,
         };
         self.shift_was_engaged = shift_engaged;
         for i in 0..IcKey::COUNT {
@@ -190,6 +191,7 @@ fn press_with(calculator: &mut Calculator, modifiers: &[IcKey], key: IcKey) {
         key_mode: KeyMode::Normal,
         shift_engaged: false,
         shift_disengaged: false,
+        repeat: false,
     };
     calculator.on_key(key, &ctx);
 }

@@ -277,6 +277,10 @@ impl IcApp for AspectRatioCalculator {
         ()
     }
 
+    fn key_repeats(&self, key: crate::input::IcKey, ctx: &crate::app::InputContext) -> bool {
+        key.is_arrow(ctx.is_shifted(), ctx.is_super())
+    }
+
     fn on_key(&mut self, key: crate::input::IcKey, ctx: &crate::app::InputContext) {
         let event = self.get_focused_input_box().handle_key(key, ctx);
         match event {

@@ -334,6 +334,11 @@ impl IcApp for Bytebeat {
         self.playing = false;
     }
 
+    fn key_repeats(&self, key: IcKey, ctx: &InputContext) -> bool {
+        // Up/down step through the presets; left/right move the cursor.
+        self.input.key_repeats(key, ctx)
+    }
+
     fn on_key(&mut self, key: IcKey, ctx: &InputContext) {
         if ctx.is_super() && !ctx.is_shifted() {
             // F1 and F2.

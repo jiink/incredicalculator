@@ -47,6 +47,15 @@ impl IcKey {
         KEYS.get(self as usize)
             .map_or(&BLANK_KEY.legends, |key| &key.legends)
     }
+
+    /// Whether the key is an arrow (left, right, up or down) with these
+    /// modifiers held. Arrows are the keys that usually auto-repeat.
+    pub fn is_arrow(self, shift: bool, super_held: bool) -> bool {
+        matches!(
+            self.legends().with(shift, super_held).action,
+            Some("left" | "right" | "up" | "down")
+        )
+    }
 }
 
 /// One legend on a keycap.

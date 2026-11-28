@@ -365,10 +365,26 @@ impl<const N: usize> MathInput<N> {
         }
 
         let before = self.buffer.snapshot();
-        let event = self.apply_key(key, ctx);
+        let mut event = self.apply_key(key, ctx);
+        // Like a text field, a held left/right arrow stops at the end of the
+        // text; only a fresh press moves on to the next input.
+        if ctx.repeat
+            && matches!(
+                event,
+                MathInputEvent::Navigate(MathInputDirection::Left | MathInputDirection::Right)
+            )
+        {
+            event = MathInputEvent::Handled;
+        }
         self.undo_history
             .record_if_changed(before, self.buffer.as_bytes());
         event
+    }
+
+    /// Whether holding `key` should auto-repeat it: the arrows do, for apps
+    /// to return from [`IcApp::key_repeats`](crate::app::IcApp::key_repeats).
+    pub fn key_repeats(&self, key: IcKey, ctx: &InputContext) -> bool {
+        key.is_arrow(ctx.is_shifted(), ctx.is_super())
     }
 
     fn apply_key(&mut self, key: IcKey, ctx: &InputContext) -> MathInputEvent {
@@ -699,6 +715,7 @@ mod tests {
             key_mode: KeyMode::Normal,
             shift_engaged: false,
             shift_disengaged: false,
+            repeat: false,
         };
         input.handle_key(key, &ctx)
     }

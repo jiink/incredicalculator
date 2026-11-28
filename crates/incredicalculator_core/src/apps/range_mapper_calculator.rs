@@ -166,6 +166,10 @@ impl IcApp for RangeMapperCalculator {
         ()
     }
 
+    fn key_repeats(&self, key: IcKey, ctx: &crate::app::InputContext) -> bool {
+        key.is_arrow(ctx.is_shifted(), ctx.is_super())
+    }
+
     fn on_key(&mut self, key: IcKey, ctx: &crate::app::InputContext) {
         match self.get_focused_input_box().handle_key(key, ctx) {
             MathInputEvent::Changed => self.update_math(),

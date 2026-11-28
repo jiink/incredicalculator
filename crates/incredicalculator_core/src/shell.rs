@@ -30,6 +30,25 @@ use rgb::*;
 const APPS_PER_PAGE: usize = 6;
 const KEY_HINT_FADE_DELAY_MS: u64 = 2000;
 const KEY_HINT_FADE_IN_MS: u64 = 700;
+/// How long a key is held before it starts to auto-repeat.
+const KEY_REPEAT_DELAY_MS: u64 = 400;
+/// Time between auto-repeats once they have started.
+const KEY_REPEAT_INTERVAL_MS: u64 = 50;
+
+/// Where a key press went, so a repeat goes to the same place.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyTarget {
+    App(usize),
+    Settings,
+}
+
+/// A held key that is auto-repeating, or waiting out its initial delay.
+#[derive(Clone, Copy)]
+struct KeyRepeat {
+    key: IcKey,
+    target: KeyTarget,
+    next_at_ms: u64,
+}
 
 #[derive(Clone, Copy)]
 enum SelectorAction {
@@ -95,6 +114,9 @@ pub struct IcShell {
     /// Whether Shift and Super were in effect on the last update, counting
     /// latched ones in the sticky and toggle key modes.
     modifiers_in_effect: (bool, bool),
+    /// The last key pressed, while it is held and its target accepts it
+    /// repeating (see [`IcApp::key_repeats`]).
+    key_repeat: Option<KeyRepeat>,
     audio: AudioEngine,
 }
 
@@ -133,6 +155,7 @@ impl IcShell {
             adjusting_something: None,
             held_by_shell: [false; IcKey::COUNT],
             modifiers_in_effect: (false, false),
+            key_repeat: None,
             audio: AudioEngine::new(),
         }
     }
@@ -340,6 +363,15 @@ impl IcShell {
     }
 
     pub fn requires_realtime_updates(&self) -> bool {
+        // A held key produces no new input events, so keep updating (at the
+        // platform's realtime rate, ~16 ms on the RP) until it repeats or is
+        // let go. If that polling turns out too coarse or too costly, add a
+        // `next_wakeup_ms()` returning `key_repeat.next_at_ms` instead, and
+        // have the RP loop wait with `Timer::at` on it (and the web page with
+        // `setTimeout`) rather than redrawing every frame while a key is held.
+        if self.key_repeat.is_some() {
+            return true;
+        }
         match self.active_app_idx {
             Some(idx) => self.apps[idx].requires_realtime_updates(),
             None => self.selector_hints_fading,
@@ -822,6 +854,71 @@ impl IcShell {
         }
     }
 
+    /// Where key presses go right now, if anywhere that can repeat them.
+    fn current_key_target(&self) -> Option<KeyTarget> {
+        match self.active_app_idx {
+            Some(idx) => Some(KeyTarget::App(idx)),
+            None if self.settings_open => Some(KeyTarget::Settings),
+            None => None,
+        }
+    }
+
+    fn target_accepts_repeat(&self, target: KeyTarget, key: IcKey, ctx: &InputContext) -> bool {
+        match target {
+            KeyTarget::App(idx) => self
+                .apps
+                .get(idx)
+                .is_some_and(|app| app.key_repeats(key, ctx)),
+            KeyTarget::Settings => self.settings_menu.key_repeats(key, ctx),
+        }
+    }
+
+    /// Re-sends the held key's press once its repeat is due. Stops repeating
+    /// when the key is let go, the shell takes it, the screen changes, or the
+    /// target no longer wants it repeated (e.g. Super was let go).
+    fn run_key_repeat(&mut self, platform: &mut dyn IcPlatform, ctx: &InputContext) {
+        let Some(repeat) = self.key_repeat else {
+            return;
+        };
+        let i = repeat.key as usize;
+        if !self.key_states[i].is_down
+            || self.held_by_shell[i]
+            || self.current_key_target() != Some(repeat.target)
+            || !self.target_accepts_repeat(repeat.target, repeat.key, ctx)
+        {
+            self.key_repeat = None;
+            return;
+        }
+        let now = platform.millis();
+        if now < repeat.next_at_ms {
+            return;
+        }
+        let repeat_ctx = InputContext {
+            repeat: true,
+            ..*ctx
+        };
+        match repeat.target {
+            KeyTarget::App(idx) => self.apps[idx].on_key(repeat.key, &repeat_ctx),
+            KeyTarget::Settings => {
+                if self
+                    .settings_menu
+                    .handle_key(repeat.key, &repeat_ctx, platform)
+                {
+                    self.settings_open = false;
+                    self.settings_menu.close(platform);
+                    self.key_repeat = None;
+                    return;
+                }
+            }
+        }
+        // Counted from now rather than the missed deadline, so a slow frame
+        // doesn't release a burst of catch-up repeats.
+        self.key_repeat = Some(KeyRepeat {
+            next_at_ms: now + KEY_REPEAT_INTERVAL_MS,
+            ..repeat
+        });
+    }
+
     pub fn update(&mut self, platform: &mut dyn IcPlatform) {
         if !self.settings_loaded {
             self.settings_menu.load(platform);
@@ -854,6 +951,7 @@ impl IcShell {
             key_mode,
             shift_engaged: shift_engaged && !self.shift_was_engaged,
             shift_disengaged: !shift_engaged && self.shift_was_engaged,
+            repeat: false,
         };
         self.shift_was_engaged = shift_engaged;
         if self.key_states.iter().any(|state| state.just_pressed) {
@@ -904,20 +1002,43 @@ impl IcShell {
                 self.adjusting_something = None;
             }
             self.held_by_shell[i] |= input_consumed_by_shell;
-            if let Some(app_idx) = self.active_app_idx {
+            // Pressing another key ends any repeat, as on a computer keyboard.
+            // Modifiers don't: whether the held key still repeats with the
+            // new modifiers is checked below.
+            if !matches!(key, IcKey::Shift | IcKey::Super) {
+                self.key_repeat = None;
+            }
+            let repeat_target = if let Some(app_idx) = self.active_app_idx {
                 if !input_consumed_by_shell {
                     self.apps[app_idx].on_key(key, &ctx);
                 }
+                Some(KeyTarget::App(app_idx))
             } else if !input_consumed_by_shell {
                 if self.settings_open {
                     if self.settings_menu.handle_key(key, &ctx, platform) {
                         self.settings_open = false;
                         self.settings_menu.close(platform);
                     }
-                } else if self.selector_action(key).is_some() {
-                    // Highlight now; the action runs on release.
-                    self.selector_pressed = Some(key);
+                    Some(KeyTarget::Settings)
+                } else {
+                    if self.selector_action(key).is_some() {
+                        // Highlight now; the action runs on release.
+                        self.selector_pressed = Some(key);
+                    }
+                    None
                 }
+            } else {
+                None
+            };
+            if let Some(target) = repeat_target
+                && !input_consumed_by_shell
+                && self.target_accepts_repeat(target, key, &ctx)
+            {
+                self.key_repeat = Some(KeyRepeat {
+                    key,
+                    target,
+                    next_at_ms: platform.millis() + KEY_REPEAT_DELAY_MS,
+                });
             }
         }
         if let Some(app_idx) = self.active_app_idx {
@@ -959,6 +1080,7 @@ impl IcShell {
                 self.apps[prev].on_enter();
             }
         }
+        self.run_key_repeat(platform, &ctx);
         self.audio.set_volume(platform.get_volume());
         let mut app_states = effective_states;
         for (i, held) in self.held_by_shell.iter_mut().enumerate() {

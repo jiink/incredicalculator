@@ -810,6 +810,7 @@ fn input_key(cx: Cx) -> FnResult {
             key_mode: KeyMode::Normal,
             shift_engaged: false,
             shift_disengaged: false,
+            repeat: false,
         };
         host.inputs[index].handle_key(key, &ctx)
     };

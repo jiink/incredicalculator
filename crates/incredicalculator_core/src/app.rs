@@ -95,6 +95,9 @@ pub struct InputContext<'a> {
     pub shift_engaged: bool,
     /// Effective shift turned off this frame.
     pub shift_disengaged: bool,
+    /// This `on_key` is an auto-repeat of a held key, not a fresh press. Only
+    /// keys the app accepted through [`IcApp::key_repeats`] repeat.
+    pub repeat: bool,
 }
 
 impl<'a> InputContext<'a> {
@@ -120,6 +123,13 @@ pub trait IcApp {
     /// memory they only need while open.
     fn on_exit(&mut self) {}
     fn on_key(&mut self, key: IcKey, ctx: &InputContext);
+    /// Whether holding `key` (with the modifiers in `ctx`) should auto-repeat
+    /// its `on_key`, like a computer keyboard. Asked when the key is pressed
+    /// and again on every frame it is held, so letting go of a modifier stops
+    /// the repeat. Off by default, so held notes and HID keys don't re-trigger.
+    fn key_repeats(&self, _key: IcKey, _ctx: &InputContext) -> bool {
+        false
+    }
     /// Called when a key is released. Releases of keys the shell kept for
     /// itself are not passed on.
     fn on_key_up(&mut self, _key: IcKey, _ctx: &InputContext) {}

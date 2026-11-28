@@ -1477,6 +1477,19 @@ impl IcApp for Calculator {
         false
     }
 
+    fn key_repeats(&self, key: IcKey, ctx: &InputContext) -> bool {
+        matches!(
+            self.engine
+                .get_action(key, ctx.is_shifted(), ctx.is_super()),
+            Some(
+                KeyAction::MoveLeft
+                    | KeyAction::MoveRight
+                    | KeyAction::MoveUp
+                    | KeyAction::MoveDown
+            )
+        )
+    }
+
     fn on_key(&mut self, key: IcKey, ctx: &InputContext) {
         let action = self
             .engine

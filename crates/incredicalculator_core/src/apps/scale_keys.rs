@@ -687,6 +687,7 @@ mod tests {
             key_mode: Default::default(),
             shift_engaged: false,
             shift_disengaged: false,
+            repeat: false,
         };
         keys.update_held_keys(&ctx);
         let latched: usize = keys.latched.iter().filter(|note| note.is_some()).count();
