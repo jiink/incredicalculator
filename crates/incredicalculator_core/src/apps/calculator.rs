@@ -92,7 +92,9 @@ pub enum EngineMode {
     Scientific,
 }
 
-const EQ_HISTORY_MAX: usize = 4;
+const EQ_HISTORY_MAX: usize = 10;
+/// How many history entries fit on screen above the equation.
+const HISTORY_ROWS: usize = 3;
 
 #[derive(Clone, Copy)]
 struct CalculatorTheme {
@@ -860,6 +862,9 @@ pub struct Calculator {
     current_result: [u8; EqEntry::EQUATION_MAX_SIZE],
     current_result_len: usize,
     history_selection: Option<HistorySelection>, // none means youre editing the current equation
+    /// How many of the newest history entries are scrolled off the bottom of
+    /// the history, so an older selected entry is on screen.
+    history_scroll: usize,
     focused_ui: FocusUi,
     engine: Box<dyn CalcEngine>,
     engine_mode: EngineMode,
@@ -877,6 +882,7 @@ impl Calculator {
             current_result: [0; EqEntry::EQUATION_MAX_SIZE],
             current_result_len: 0,
             history_selection: None,
+            history_scroll: 0,
             focused_ui: FocusUi::Equation,
             engine: match engine_mode {
                 EngineMode::Programmer => Box::new(ProgrammerEngine::default()),
@@ -1191,6 +1197,25 @@ impl Calculator {
         self.history_selection = None;
     }
 
+    /// Scrolls the history just enough to show the selected entry, or back to
+    /// the newest entries when nothing is selected.
+    fn scroll_history_to_selection(&mut self) {
+        let Some(selection) = self.history_selection else {
+            self.history_scroll = 0;
+            return;
+        };
+        let from_newest = self.eq_history_len - 1 - selection.idx;
+        if from_newest < self.history_scroll {
+            self.history_scroll = from_newest;
+        } else if from_newest >= self.history_scroll + HISTORY_ROWS {
+            self.history_scroll = from_newest + 1 - HISTORY_ROWS;
+        }
+        // After deleting entries, don't leave empty rows at the top.
+        self.history_scroll = self
+            .history_scroll
+            .min(self.eq_history_len.saturating_sub(HISTORY_ROWS));
+    }
+
     fn history_nav(&mut self, up: bool) {
         if self.eq_history_len == 0 {
             self.history_selection = None;
@@ -1306,12 +1331,14 @@ impl Calculator {
         let row_height: u32 = 40;
         let margin: u32 = 2;
         let font_size: f32 = 6.0;
-        let max_entries_to_disp: u32 = 3;
-        let num_entries_to_disp = core::cmp::min(self.eq_history_len as u32, max_entries_to_disp);
-        for i in 0..num_entries_to_disp {
+        let scroll = self.history_scroll.min(self.eq_history_len);
+        let num_entries_to_disp = (self.eq_history_len - scroll).min(HISTORY_ROWS) as u32;
+        for row in 0..num_entries_to_disp {
+            // Entries counted back from the newest; row 0 is the bottom row.
+            let i = row as usize + scroll;
             let most_recent_phys_idx =
                 (self.eq_history_write_idx + EQ_HISTORY_MAX - 1) % EQ_HISTORY_MAX;
-            let phys_idx = (most_recent_phys_idx + EQ_HISTORY_MAX - i as usize) % EQ_HISTORY_MAX;
+            let phys_idx = (most_recent_phys_idx + EQ_HISTORY_MAX - i) % EQ_HISTORY_MAX;
             let entry = &self.eq_history[phys_idx];
             let eq_disp = core::str::from_utf8(&entry.equation[..entry.equation_len])
                 .unwrap_or("Invalid UTF-8");
@@ -1326,7 +1353,7 @@ impl Calculator {
                     EqEntryPart::Equation => y,
                     EqEntryPart::Result => y2,
                 };
-                let logical_idx = self.eq_history_len - 1 - i as usize;
+                let logical_idx = self.eq_history_len - 1 - i;
                 if logical_idx == selection.idx {
                     platform.draw_rectangle(
                         IVec2::new(0, y_pos as i32 - margin as i32),
@@ -1529,6 +1556,7 @@ impl IcApp for Calculator {
         if let Some(act) = action {
             let before = self.current_eq.snapshot();
             self.apply_action(act);
+            self.scroll_history_to_selection();
             // A held key's repeats belong to the undo step of its first
             // press, so one undo brings back everything a held backspace
             // deleted.
