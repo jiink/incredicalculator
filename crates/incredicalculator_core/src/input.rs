@@ -48,14 +48,30 @@ impl IcKey {
             .map_or(&BLANK_KEY.legends, |key| &key.legends)
     }
 
-    /// Whether the key is an arrow (left, right, up or down) with these
-    /// modifiers held. Arrows are the keys that usually auto-repeat.
-    pub fn is_arrow(self, shift: bool, super_held: bool) -> bool {
-        matches!(
-            self.legends().with(shift, super_held).action,
-            Some("left" | "right" | "up" | "down")
-        )
+    /// The action of the key's legend with these modifiers held, as apps see
+    /// it, or `None` if no app receives it.
+    pub fn action(self, shift: bool, super_held: bool) -> Option<&'static str> {
+        self.legends().with(shift, super_held).action
     }
+
+    /// Whether the key, with these modifiers held, is one of the
+    /// [`DEFAULT_REPEAT_ACTIONS`]: the keys that auto-repeat when held.
+    pub fn repeats_by_default(self, shift: bool, super_held: bool) -> bool {
+        self.action(shift, super_held)
+            .is_some_and(|action| DEFAULT_REPEAT_ACTIONS.contains(&action))
+    }
+}
+
+/// The actions that auto-repeat when held in text entry, as on a computer
+/// keyboard: the arrows and backspace.
+pub const DEFAULT_REPEAT_ACTIONS: [&str; 5] = ["left", "right", "up", "down", "backspace"];
+
+/// `name` as one of the keypad's legend actions, if any key has it.
+pub fn find_action(name: &str) -> Option<&'static str> {
+    KEYS.iter()
+        .flat_map(|key| [key.legends.primary, key.legends.shift, key.legends.super_])
+        .filter_map(|legend| legend.action)
+        .find(|action| *action == name)
 }
 
 /// One legend on a keycap.

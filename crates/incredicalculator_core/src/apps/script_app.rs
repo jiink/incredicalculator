@@ -1,5 +1,6 @@
 use alloc::borrow::Cow;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use glam::Vec2;
 use rgb::RGB8;
@@ -30,6 +31,8 @@ pub struct ScriptApp {
     name: String,
     color: RGB8,
     realtime: bool,
+    /// The header's `repeat` actions: keys that auto-repeat while held.
+    repeat_actions: Vec<&'static str>,
     /// The header's icon, or `None` to show the name's initials.
     icon: Option<PackedVitmap>,
     /// A bad header field, shown instead of running the script.
@@ -64,6 +67,7 @@ impl ScriptApp {
                 .color
                 .map_or_else(|| default_color(file_stem), rgb8_hex),
             realtime: meta.realtime,
+            repeat_actions: meta.repeat,
             icon: meta.icon,
             header_error,
             source,
@@ -279,7 +283,16 @@ impl IcApp for ScriptApp {
         }
         self.pressed[key as usize] = true;
         self.read_keys(ctx);
+        self.host.key_repeat = ctx.repeat;
         self.run(|engine, host| engine.on_key(key, host));
+    }
+
+    fn key_repeats(&self, key: IcKey, ctx: &InputContext) -> bool {
+        self.error.is_none()
+            && self.host.hid_permission != HidPermission::Asking
+            && key
+                .action(ctx.is_shifted(), ctx.is_super())
+                .is_some_and(|action| self.repeat_actions.contains(&action))
     }
 
     fn on_key_up(&mut self, key: IcKey, ctx: &InputContext) {

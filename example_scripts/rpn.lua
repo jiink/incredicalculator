@@ -2,6 +2,7 @@
 -- api:   1
 -- desc:  Reverse Polish notation calculator with a stack and undo.
 -- color: 0x8a4f7d
+-- repeat: true
 
 -- RPN calculator: type a number, press = (Enter) to push it onto the stack,
 -- then press an operator to apply it to the top of the stack.
@@ -234,7 +235,7 @@ local function is_typing(action)
         or action == "home" or action == "end"
 end
 
-function on_key(key, action)
+function on_key(key, action, is_repeat)
     msg = nil
     if action == nil then return end
 
@@ -242,7 +243,9 @@ function on_key(key, action)
         entry:key()
     elseif action == "backspace" then
         if entry_empty() then
-            drop()
+            -- Only a fresh press drops; holding backspace to clear the entry
+            -- shouldn't go on to empty the stack.
+            if not is_repeat then drop() end
         else
             entry:key()
         end

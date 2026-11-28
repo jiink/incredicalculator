@@ -366,6 +366,9 @@ impl<const N: usize> MathInput<N> {
 
         let before = self.buffer.snapshot();
         let mut event = self.apply_key(key, ctx);
+        // A held key's repeats belong to the undo step of its first press, so
+        // one undo brings back everything a held backspace deleted.
+        let record_undo = !ctx.repeat;
         // Like a text field, a held left/right arrow stops at the end of the
         // text; only a fresh press moves on to the next input.
         if ctx.repeat
@@ -376,15 +379,18 @@ impl<const N: usize> MathInput<N> {
         {
             event = MathInputEvent::Handled;
         }
-        self.undo_history
-            .record_if_changed(before, self.buffer.as_bytes());
+        if record_undo {
+            self.undo_history
+                .record_if_changed(before, self.buffer.as_bytes());
+        }
         event
     }
 
-    /// Whether holding `key` should auto-repeat it: the arrows do, for apps
-    /// to return from [`IcApp::key_repeats`](crate::app::IcApp::key_repeats).
+    /// Whether holding `key` should auto-repeat it: the arrows and backspace
+    /// do, for apps to return from
+    /// [`IcApp::key_repeats`](crate::app::IcApp::key_repeats).
     pub fn key_repeats(&self, key: IcKey, ctx: &InputContext) -> bool {
-        key.is_arrow(ctx.is_shifted(), ctx.is_super())
+        key.repeats_by_default(ctx.is_shifted(), ctx.is_super())
     }
 
     fn apply_key(&mut self, key: IcKey, ctx: &InputContext) -> MathInputEvent {

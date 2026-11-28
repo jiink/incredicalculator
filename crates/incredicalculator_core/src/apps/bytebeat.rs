@@ -335,7 +335,7 @@ impl IcApp for Bytebeat {
     }
 
     fn key_repeats(&self, key: IcKey, ctx: &InputContext) -> bool {
-        // Up/down step through the presets; left/right move the cursor.
+        // Up/down step through the presets; left/right and backspace edit.
         self.input.key_repeats(key, ctx)
     }
 

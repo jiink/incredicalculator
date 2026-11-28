@@ -64,6 +64,7 @@ The comment lines at the very top of the file set how the app appears in the men
 | `color` | picked from the name | menu card color: `0x2a6f97`, `#2a6f97` or `2a6f97` |
 | `icon` | the title's first two letters | a `VM1:...` string from the vitmap editor, on one line. The menu draws its first frame at 3× size, so make it about 16 × 16 around its origin. |
 | `realtime` | `false` | `true` runs `update` every frame (about 60 per second). Otherwise `update` runs only after input. |
+| `repeat` | `false` | which keys auto-repeat while held, as on a computer keyboard. `true` repeats the arrows and backspace (`left right up down backspace`); or list the `action`s to repeat, separated by spaces or commas, like `-- repeat: left right`. See [Keys](#keys). |
 
 - **Where it ends:** the header is the run of `--` lines at the start of the file. The first line that isn't one ends it, so leave a blank line before any longer comment.
 - **Format:** each field is `-- key: value`. Keys are lowercase. If a key appears twice, the first one counts. Other comment lines are ignored.
@@ -81,9 +82,12 @@ To update a script, make the changes listed below for each version after the one
 
 ## Keys
 
-`on_key(key, action)` runs once per press, and `on_key_up(key)` once when that key is let go. There is no auto-repeat; use `is_down(key)` with `realtime = true` for held keys. `on_key_up` only runs for keys whose press your app received: not for one held down while the app opened, nor for the shell's own presses.
+`on_key(key, action, is_repeat)` runs once per press, and `on_key_up(key)` once when that key is let go. `on_key_up` only runs for keys whose press your app received: not for one held down while the app opened, nor for the shell's own presses.
+
+- **Auto-repeat:** keys only repeat if the [header](#header-comment) asks for them with `repeat`. Then holding one of those keys calls `on_key` again after 0.4 s, and every 0.05 s after that, with `is_repeat` set to `true`. The repeat stops when the key is let go, another key is pressed, or the modifiers change so the key's `action` isn't one you listed. `on_key_up` still runs once, at the end. For other held-key behavior, use `is_down(key)` with `realtime: true`.
 
 - **`key`** is the physical key, named by its main legend: `"0"`–`"9"`, `"backspace"`, `"/"`, `"*"`, `"-"`, `"+"`, `"="`, `"shift"` or `"super"`.
+- **`is_repeat`** is `true` when the call is an auto-repeat, and `false` for a real press. (Lua reserves the word `repeat`, so don't name the parameter that.)
 - **`action`** is what the key's printed legend means with the modifier held. Prefer it, so your app uses the same keys as the built-in ones.
   - It is `nil` for Shift and Super themselves.
   - F1–F4 are the Super legends of * − + =, so `action == "F1"` means Super + *.
@@ -143,7 +147,7 @@ end
 
 | Method | Does |
 |---|---|
-| `box:key()` | Only inside `on_key`. Returns `"changed"`, `"handled"`, `"enter"`, `"up"`, `"down"`, `"left"`, `"right"`, or `nil` if the box doesn't use the key. Moving the cursor past either end, or pressing Super+8 or Super+2, returns a direction so you can move focus. |
+| `box:key()` | Only inside `on_key`. Returns `"changed"`, `"handled"`, `"enter"`, `"up"`, `"down"`, `"left"`, `"right"`, or `nil` if the box doesn't use the key. Moving the cursor past either end, or pressing Super+8 or Super+2, returns a direction so you can move focus. A held, auto-repeating left or right arrow stops at the end of the text instead (returning `"handled"`), and one undo brings back everything a held backspace deleted. |
 | `box:draw(focused)` | Only inside `update`. |
 | `box:value()` | The number, or `nil` if the box is empty or invalid. Expressions are evaluated, so `3.3/2` gives `1.65`. Full double precision. |
 | `box:text()`, `box:set_text(s)`, `box:clear()` | `set_text` returns `false`, and leaves the box unchanged, if `s` doesn't fit or has characters the mode can't type. |

@@ -167,7 +167,7 @@ impl IcApp for RangeMapperCalculator {
     }
 
     fn key_repeats(&self, key: IcKey, ctx: &crate::app::InputContext) -> bool {
-        key.is_arrow(ctx.is_shifted(), ctx.is_super())
+        key.repeats_by_default(ctx.is_shifted(), ctx.is_super())
     }
 
     fn on_key(&mut self, key: IcKey, ctx: &crate::app::InputContext) {

@@ -18,7 +18,7 @@ use rgb::RGB8;
 use crate::graphics::vm1::PackedVitmap;
 
 use crate::hid::{HidReport, HidState};
-use crate::input::IcKey;
+use crate::input::{DEFAULT_REPEAT_ACTIONS, IcKey, find_action};
 use crate::platform::IcPlatform;
 use crate::text::HAlign;
 use crate::ui::MathInput;
@@ -91,6 +91,9 @@ pub struct ScriptHost {
     pub keys_down: [bool; IcKey::COUNT],
     /// The key being handled, during `on_key`.
     pub key: Option<IcKey>,
+    /// Whether that `on_key` is an auto-repeat of a held key (see
+    /// [`ScriptMeta::repeat`]) rather than a fresh press.
+    pub key_repeat: bool,
     pub logs: Vec<String>,
     /// The script's `math_input` boxes. They last while the app is open.
     pub inputs: Vec<ScriptInput>,
@@ -123,6 +126,7 @@ impl ScriptHost {
             millis: 0,
             keys_down: [false; IcKey::COUNT],
             key: None,
+            key_repeat: false,
             logs: Vec::new(),
             inputs: Vec::new(),
             hid: HidState::new(),
@@ -248,6 +252,10 @@ pub struct ScriptMeta {
     pub realtime: bool,
     /// `icon:` a `VM1:` vitmap string, drawn on the menu card.
     pub icon: Option<PackedVitmap>,
+    /// `repeat:` the `on_key` actions that auto-repeat while their key is
+    /// held. `true` gives [`DEFAULT_REPEAT_ACTIONS`]; otherwise a list of
+    /// actions like `left right backspace`. Left out, nothing repeats.
+    pub repeat: Vec<&'static str>,
 }
 
 impl ScriptMeta {
@@ -258,6 +266,7 @@ impl ScriptMeta {
         let mut meta = Self::default();
         let mut problem = None;
         let mut realtime_seen = false;
+        let mut repeat_seen = false;
         for line in source.lines() {
             let Some(comment) = line.trim().strip_prefix(ActiveEngine::LINE_COMMENT) else {
                 break;
@@ -286,6 +295,13 @@ impl ScriptMeta {
                         "true" => meta.realtime = true,
                         "false" => {}
                         _ => fail(format!("expected true or false, not \"{value}\"")),
+                    }
+                }
+                "repeat" if !repeat_seen => {
+                    repeat_seen = true;
+                    match parse_repeat(value) {
+                        Ok(actions) => meta.repeat = actions,
+                        Err(message) => fail(message),
                     }
                 }
                 "icon" if meta.icon.is_none() => match PackedVitmap::decode(value) {
@@ -323,6 +339,26 @@ fn api_mismatch(api: u32) -> Option<String> {
              Update the calculator's firmware to run it"
         )),
     }
+}
+
+/// `true`, `false`, or the actions to repeat, separated by spaces or commas.
+fn parse_repeat(value: &str) -> Result<Vec<&'static str>, String> {
+    match value {
+        "true" => return Ok(DEFAULT_REPEAT_ACTIONS.to_vec()),
+        "false" => return Ok(Vec::new()),
+        _ => {}
+    }
+    value
+        .split([' ', ','])
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            find_action(name).ok_or_else(|| {
+                format!(
+                    "expected true, false or key actions like \"left backspace\", not \"{name}\""
+                )
+            })
+        })
+        .collect()
 }
 
 /// `0x2a6f97`, `#2a6f97` or `2a6f97`.
@@ -375,7 +411,7 @@ pub trait ScriptEngine: Sized {
 /// held modifiers, or `None` for Shift and Super themselves and for the
 /// presses the shell keeps (see [`IcKey::legends`]).
 pub fn key_action(key: IcKey, shift: bool, super_held: bool) -> Option<&'static str> {
-    key.legends().with(shift, super_held).action
+    key.action(shift, super_held)
 }
 
 #[cfg(test)]

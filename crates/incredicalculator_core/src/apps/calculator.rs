@@ -906,7 +906,9 @@ impl Calculator {
             self.shift_tap_pending = false;
         }
         if ctx.shift_disengaged {
-            if self.shift_tap_pending {
+            // Like typing, a tap doesn't edit the equation while a history
+            // entry is selected.
+            if self.shift_tap_pending && self.history_selection.is_none() {
                 let before = self.current_eq.snapshot();
                 self.current_eq.insert_char(b'.');
                 self.undo_history
@@ -1040,6 +1042,24 @@ impl Calculator {
         }
     }
 
+    /// Actions that type into or move around the current equation.
+    fn edits_equation(act: KeyAction) -> bool {
+        matches!(
+            act,
+            KeyAction::InsertChar(..)
+                | KeyAction::InsertChar2(..)
+                | KeyAction::InsertChar3(..)
+                | KeyAction::InsertChar4(..)
+                | KeyAction::InsertChar5(..)
+                | KeyAction::CycleRadixPrefix
+                | KeyAction::Delete
+                | KeyAction::MoveLeft
+                | KeyAction::MoveRight
+                | KeyAction::Home
+                | KeyAction::End
+        )
+    }
+
     fn apply_action(&mut self, act: KeyAction) {
         if self.focused_ui == FocusUi::Widget {
             if act == KeyAction::Backspace {
@@ -1061,6 +1081,11 @@ impl Calculator {
                 self.update_realtime_result();
                 return;
             }
+        }
+        // While a history entry is selected, the keys act on it (Enter copies,
+        // Backspace deletes, up/down move); the hidden equation isn't edited.
+        if self.history_selection.is_some() && Self::edits_equation(act) {
+            return;
         }
         match act {
             KeyAction::InsertChar(c) => self.current_eq.insert_char(c),
@@ -1095,7 +1120,9 @@ impl Calculator {
                 }
             }
             KeyAction::Clear => {
-                if self.current_eq.len == 0 {
+                // With a history entry selected, Clear acts on the history
+                // rather than the hidden equation.
+                if self.current_eq.len == 0 || self.history_selection.is_some() {
                     self.clear_history();
                 } else {
                     self.current_eq.clear();
@@ -1478,16 +1505,21 @@ impl IcApp for Calculator {
     }
 
     fn key_repeats(&self, key: IcKey, ctx: &InputContext) -> bool {
-        matches!(
-            self.engine
-                .get_action(key, ctx.is_shifted(), ctx.is_super()),
+        match self
+            .engine
+            .get_action(key, ctx.is_shifted(), ctx.is_super())
+        {
             Some(
                 KeyAction::MoveLeft
-                    | KeyAction::MoveRight
-                    | KeyAction::MoveUp
-                    | KeyAction::MoveDown
-            )
-        )
+                | KeyAction::MoveRight
+                | KeyAction::MoveUp
+                | KeyAction::MoveDown,
+            ) => true,
+            // With a history entry selected, backspace deletes the entry;
+            // holding it shouldn't wipe out the history one entry at a time.
+            Some(KeyAction::Backspace) => self.history_selection.is_none(),
+            _ => false,
+        }
     }
 
     fn on_key(&mut self, key: IcKey, ctx: &InputContext) {
@@ -1497,7 +1529,10 @@ impl IcApp for Calculator {
         if let Some(act) = action {
             let before = self.current_eq.snapshot();
             self.apply_action(act);
-            if act != KeyAction::Undo {
+            // A held key's repeats belong to the undo step of its first
+            // press, so one undo brings back everything a held backspace
+            // deleted.
+            if act != KeyAction::Undo && !ctx.repeat {
                 self.undo_history
                     .record_if_changed(before, self.current_eq.as_bytes());
             }

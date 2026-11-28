@@ -143,7 +143,8 @@ pub struct LuaEngine {
 #[derive(Clone, Copy)]
 enum HookArgs {
     None,
-    /// `on_key(key, action)`: the key's name and its legend's meaning (or nil).
+    /// `on_key(key, action, is_repeat)`: the key's name, its legend's meaning
+    /// (or nil), and whether this is an auto-repeat of a held key.
     KeyDown(IcKey),
     /// `on_key_up(key)`: the key's name.
     KeyUp(IcKey),
@@ -164,6 +165,7 @@ impl LuaEngine {
             HookArgs::KeyDown(key) => Some(key),
             _ => None,
         };
+        host.key_repeat &= host.key.is_some();
         core::mem::swap(&mut *self.lua.associated_data().get(), host);
         let loan = platform.map(|p| PlatformLoan::new(&self.lua.associated_data().platform, p));
         self.lua.set_budget(Some(MAX_BUDGET));
@@ -171,14 +173,19 @@ impl LuaEngine {
         let function = self.lua.global().get_str_key(name);
         let result = match args {
             HookArgs::KeyDown(key) => {
-                let action = {
+                let (action, repeat) = {
                     let data = self.lua.associated_data().get();
-                    key_action(key, data.shifted(), data.super_held())
+                    (
+                        key_action(key, data.shifted(), data.super_held()),
+                        data.key_repeat,
+                    )
                 };
                 let key = self.lua.create_str(key.name());
                 match action {
-                    Some(action) => thread.call::<()>(function, (key, self.lua.create_str(action))),
-                    None => thread.call::<()>(function, (key, tsuki::Nil)),
+                    Some(action) => {
+                        thread.call::<()>(function, (key, self.lua.create_str(action), repeat))
+                    }
+                    None => thread.call::<()>(function, (key, tsuki::Nil, repeat)),
                 }
             }
             HookArgs::KeyUp(key) => thread.call::<()>(function, self.lua.create_str(key.name())),
@@ -188,6 +195,7 @@ impl LuaEngine {
         self.lua.set_budget(None);
         core::mem::swap(&mut *self.lua.associated_data().get(), host);
         host.key = None;
+        host.key_repeat = false;
         result.map_err(|e| describe(&*e))
     }
 }
@@ -810,7 +818,7 @@ fn input_key(cx: Cx) -> FnResult {
             key_mode: KeyMode::Normal,
             shift_engaged: false,
             shift_disengaged: false,
-            repeat: false,
+            repeat: host.key_repeat,
         };
         host.inputs[index].handle_key(key, &ctx)
     };
