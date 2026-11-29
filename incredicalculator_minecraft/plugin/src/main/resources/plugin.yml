@@ -1,0 +1,18 @@
+name: Incredicalculator
+version: '${version}'
+main: incredicalculator.minecraft.IncredicalculatorPlugin
+api-version: '26.3'
+description: The Incredicalculator, drawn with block displays and typed on with redstone.
+# Downloaded from Maven Central by Paper when the plugin loads.
+libraries:
+  - com.dylibso.chicory:runtime:${chicoryVersion}
+  - com.dylibso.chicory:compiler:${chicoryVersion}
+commands:
+  calc:
+    description: Build, remove or restart an Incredicalculator.
+    usage: /calc <spawn|remove|reset|list>
+    permission: incredicalculator.admin
+permissions:
+  incredicalculator.admin:
+    description: Build, remove and restart calculators.
+    default: op

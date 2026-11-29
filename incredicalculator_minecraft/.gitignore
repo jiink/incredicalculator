@@ -1,0 +1,4 @@
+# Local Paper server made by build-and-run.sh
+/run/
+/plugin/build/
+/plugin/.gradle/

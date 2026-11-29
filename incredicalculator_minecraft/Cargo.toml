@@ -1,0 +1,15 @@
+[package]
+name = "incredicalculator_minecraft"
+version = "0.1.0"
+edition = "2024"
+
+# Built for wasm32-unknown-unknown and run inside the Paper plugin in
+# `plugin/` by the Chicory WebAssembly runtime. No wasm-bindgen: the plugin
+# calls the plain `extern "C"` exports in src/lib.rs.
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+incredicalculator_core = { path = "../crates/incredicalculator_core" }
+glam = { version = "0.30.9", default-features = false, features = ["libm", "scalar-math"] }
+rgb = "0.8.52"

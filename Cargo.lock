@@ -1613,6 +1613,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "incredicalculator_minecraft"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "incredicalculator_core",
+ "rgb",
+]
+
+[[package]]
 name = "incredicalculator_pc"
 version = "0.1.0"
 dependencies = [

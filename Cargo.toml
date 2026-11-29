@@ -9,6 +9,7 @@ members = [
     "incredicalculator_pc",
     "incredicalculator_rp",
     "incredicalculator_web",
+    "incredicalculator_minecraft",
 ]
 
 [patch.crates-io]
