@@ -39,6 +39,7 @@ use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, NoopRawMutex};
 use embassy_sync::channel::{Channel, DynamicSender};
 use embassy_sync::mutex::Mutex as AsyncMutex;
 use embassy_sync::signal::Signal;
+use embassy_sync::waitqueue::AtomicWaker;
 use embassy_time::Timer;
 use embassy_time::{Delay, Instant};
 use embedded_graphics::mono_font::{MonoTextStyle, ascii::FONT_10X20};
@@ -318,6 +319,9 @@ static FILLED_BUFFERS: Channel<CriticalSectionRawMutex, AudioBuffer, 2> = Channe
 // it. The shell's `AudioEngine` is in remote mode: core 0 forwards its note
 // commands here, and core 1's engine renders them into the I2S buffers.
 static SYNTH_COMMANDS: Channel<CriticalSectionRawMutex, AudioCommand, 32> = Channel::new();
+/// How long core 0 waits for room in a full [`SYNTH_COMMANDS`] before it
+/// drops commands. Core 1 normally makes room within one buffer (~43 ms).
+const SYNTH_SEND_TIMEOUT_MS: u64 = 100;
 static SYNTH_ENGINE: StaticCell<AudioEngine> = StaticCell::new();
 /// Core 1's engine is still sounding (held notes or release tails).
 static SYNTH_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -1667,6 +1671,7 @@ async fn main(spawner: Spawner) {
     let synth_engine = SYNTH_ENGINE.init(AudioEngine::new());
     spawn_core1(p.CORE1, core1_stack, move || {
         memory::init_core1_stack(core1_stack_bottom);
+        enable_core1_alarm();
         let exec1 = EXECUTOR1.init(Executor::new());
         exec1.run(|spawner| {
             unwrap!(spawner.spawn(inputs_core1_task(key_matrix)));
@@ -1860,14 +1865,41 @@ async fn main(spawner: Spawner) {
             settings_storage.save(&data).await;
         }
 
+        // If `audio_task` ever misses a wake (see `CORE1_ALARM`), it stays
+        // queued in its executor until something pends the executor on this
+        // core. Pending it every pass revives it; with nothing queued, the
+        // executor just returns.
+        interrupt::SWI_IRQ_0.pend();
+
         let mut sent_commands = false;
+        let mut dropped_commands = false;
         for command in icalc.audio_mut().drain_commands() {
-            if let Err(embassy_sync::channel::TrySendError::Full(command)) =
-                SYNTH_COMMANDS.try_send(command)
-            {
-                SYNTH_COMMANDS.send(command).await;
+            if dropped_commands {
+                continue;
             }
-            sent_commands = true;
+            match SYNTH_COMMANDS.try_send(command) {
+                Ok(()) => sent_commands = true,
+                Err(embassy_sync::channel::TrySendError::Full(command)) => {
+                    // Core 1 takes commands at least once per buffer, so a
+                    // queue that stays full means it's stuck. Wait a little,
+                    // then drop commands rather than freezing the UI.
+                    match select(
+                        SYNTH_COMMANDS.send(command),
+                        Timer::after_millis(SYNTH_SEND_TIMEOUT_MS),
+                    )
+                    .await
+                    {
+                        Either::First(()) => sent_commands = true,
+                        Either::Second(()) => dropped_commands = true,
+                    }
+                }
+            }
+        }
+        if dropped_commands {
+            warn!("synth command queue stayed full; dropped commands and releasing all notes");
+            // The synth missed some changes. Releasing everything resyncs
+            // both sides: apps send their held notes again on the next update.
+            icalc.audio_mut().release_all();
         }
         let app_audio = icalc.app_produces_audio();
         // Only core 0 writes this flag, so a plain load/store is enough.
@@ -2033,16 +2065,19 @@ async fn battery_task(fuel_gauge: &'static SharedFuelGauge, mut alert_n: Input<'
 /// synth or app audio is active, and for a while after core 0 sends the
 /// synth something (core 1 may not have seen it yet). Otherwise it sleeps
 /// until the next kick.
-async fn next_filled_buffer() -> AudioBuffer {
+///
+/// `poll_until` is when polling after the last kick ends. It lives with the
+/// caller so a kick isn't forgotten when this future is dropped (as the
+/// caller's shutdown timeout does) and started again.
+async fn next_filled_buffer(poll_until: &mut Option<Instant>) -> AudioBuffer {
     const POLL_US: u64 = 100;
     const KICK_POLL_MS: u64 = 100;
-    let mut poll_until = None;
     loop {
         if let Ok(buf) = FILLED_BUFFERS.try_receive() {
             return buf;
         }
         if AUDIO_KICK.try_take().is_some() {
-            poll_until = Some(Instant::now() + embassy_time::Duration::from_millis(KICK_POLL_MS));
+            *poll_until = Some(Instant::now() + embassy_time::Duration::from_millis(KICK_POLL_MS));
         }
         let expecting = SYNTH_ACTIVE.load(Ordering::Relaxed)
             || APP_AUDIO_ON.load(Ordering::Relaxed)
@@ -2051,7 +2086,7 @@ async fn next_filled_buffer() -> AudioBuffer {
             Timer::after_micros(POLL_US).await;
         } else {
             AUDIO_KICK.wait().await;
-            poll_until = Some(Instant::now() + embassy_time::Duration::from_millis(KICK_POLL_MS));
+            *poll_until = Some(Instant::now() + embassy_time::Duration::from_millis(KICK_POLL_MS));
         }
     }
 }
@@ -2060,6 +2095,7 @@ async fn next_filled_buffer() -> AudioBuffer {
 async fn audio_task(mut i2s: PioI2sOut<'static, PIO0, 0>, mut audio_shutdown_n: Output<'static>) {
     let mut has_started = false;
     let mut clock_guard = None;
+    let mut poll_until = None;
     loop {
         // `write` only returns after the DMA transfer has drained. If no next
         // buffer is queued at this point, the PIO runs out of FIFO data and an
@@ -2071,14 +2107,16 @@ async fn audio_task(mut i2s: PioI2sOut<'static, PIO0, 0>, mut audio_shutdown_n: 
                 let wait_start = Instant::now();
                 // Allow the final PIO FIFO samples to play and tolerate brief
                 // producer delays before putting the amplifier into shutdown.
-                let buf = match select(next_filled_buffer(), Timer::after_millis(1)).await {
+                let buf = match select(next_filled_buffer(&mut poll_until), Timer::after_millis(1))
+                    .await
+                {
                     Either::First(buf) => buf,
                     Either::Second(()) => {
                         audio_shutdown_n.set_low();
                         // DMA completion precedes the last FIFO samples, so
                         // release the clock only after the drain grace period.
                         drop(clock_guard.take());
-                        next_filled_buffer().await
+                        next_filled_buffer(&mut poll_until).await
                     }
                 };
                 // Waiting for the very first buffer is expected during boot;
@@ -2188,6 +2226,62 @@ async fn synth_core1_task(engine: &'static mut AudioEngine) {
     }
 }
 
+// Core 1 must never use `embassy_time` timers. Scheduling one runs the
+// wakers of timers that have already expired, on the scheduling core. If one
+// of those belongs to `audio_task`, its `InterruptExecutor` pends `SWI_IRQ_0`
+// on core 1's NVIC, where nothing handles it. The task stays marked as
+// queued, so no later wake pends it either, and audio stops for good: core 1
+// then waits forever for an empty buffer, stops taking synth commands, and
+// core 0 blocks once their queue fills. Core 1 sleeps on TIMER0's alarm 1
+// instead (the time driver only uses alarm 0), whose interrupt is enabled
+// only on core 1 (see `enable_core1_alarm`).
+const CORE1_ALARM: usize = 1;
+static CORE1_ALARM_WAKER: AtomicWaker = AtomicWaker::new();
+static CORE1_ALARM_FIRED: AtomicBool = AtomicBool::new(false);
+
+/// Enables [`CORE1_ALARM`]'s interrupt. Call on core 1, so its NVIC is the
+/// one that takes it.
+fn enable_core1_alarm() {
+    embassy_rp::pac::TIMER0
+        .inte()
+        .modify(|w| w.set_alarm(CORE1_ALARM, true));
+    unsafe { interrupt::TIMER0_IRQ_1.enable() };
+}
+
+#[interrupt]
+fn TIMER0_IRQ_1() {
+    embassy_rp::pac::TIMER0
+        .intr()
+        .write(|w| w.set_alarm(CORE1_ALARM, true));
+    CORE1_ALARM_FIRED.store(true, Ordering::Release);
+    CORE1_ALARM_WAKER.wake();
+}
+
+/// Sleeps for `ms` on core 1 without the embassy timer queue. Only one task
+/// may use it at a time.
+async fn core1_sleep_ms(ms: u32) {
+    let timer = embassy_rp::pac::TIMER0;
+    let target = timer.timerawl().read().wrapping_add(ms * 1_000);
+    CORE1_ALARM_FIRED.store(false, Ordering::Release);
+    // Writing the alarm arms it.
+    timer.alarm(CORE1_ALARM).write_value(target);
+    core::future::poll_fn(|cx| {
+        CORE1_ALARM_WAKER.register(cx.waker());
+        if CORE1_ALARM_FIRED.load(Ordering::Acquire) {
+            return core::task::Poll::Ready(());
+        }
+        // The alarm only fires when the counter equals the target, so one
+        // armed too late would wait for the counter to wrap (over an hour).
+        let now = timer.timerawl().read();
+        if now.wrapping_sub(target) as i32 >= 0 {
+            timer.armed().write(|w| w.set_armed(1 << CORE1_ALARM));
+            return core::task::Poll::Ready(());
+        }
+        core::task::Poll::Pending
+    })
+    .await
+}
+
 #[embassy_executor::task]
 async fn inputs_core1_task(mut key_matrix: KeyMatrix<'static>) {
     info!("Hello from the \"inputs core\"");
@@ -2197,7 +2291,7 @@ async fn inputs_core1_task(mut key_matrix: KeyMatrix<'static>) {
         // keep scanning only until all pressed keys have been released.
         // Otherwise the core-1 executor sleeps in the GPIO interrupt wait.
         if key_matrix.has_pressed_keys() {
-            Timer::after_millis(16).await;
+            core1_sleep_ms(16).await;
         } else {
             key_matrix.wait_for_key_press().await;
         }
