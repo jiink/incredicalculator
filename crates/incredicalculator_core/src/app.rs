@@ -118,7 +118,9 @@ pub trait IcApp {
     fn color(&self) -> RGB8;
     /// for things like games that shouldnt only update when you press a button
     fn requires_realtime_updates(&self) -> bool;
-    fn on_enter(&mut self);
+    /// Called when the user opens the app. `platform` is lent for setup
+    /// that needs it, like reading a script from the drive; draw in `update`.
+    fn on_enter(&mut self, platform: &mut dyn IcPlatform);
     /// Called when the user leaves the app for the menu. Apps can release
     /// memory they only need while open.
     fn on_exit(&mut self) {}

@@ -65,7 +65,7 @@ impl IcApp for Info {
         true
     }
 
-    fn on_enter(&mut self) {
+    fn on_enter(&mut self, _platform: &mut dyn IcPlatform) {
         self.fetched_at = None;
     }
 

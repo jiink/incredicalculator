@@ -527,7 +527,7 @@ impl IcApp for ChordPad {
             .is_some_and(|strike| strike.started.iter().any(|started| !started))
     }
 
-    fn on_enter(&mut self) {
+    fn on_enter(&mut self, _platform: &mut dyn IcPlatform) {
         // The shell releases our notes when leaving, so start from silence.
         self.held = [None; KEY_COUNT];
         self.current = None;

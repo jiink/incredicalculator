@@ -329,7 +329,7 @@ impl IcApp for Bytebeat {
         self.playing
     }
 
-    fn on_enter(&mut self) {
+    fn on_enter(&mut self, _platform: &mut dyn IcPlatform) {
         // Like the other apps, start silent.
         self.playing = false;
     }

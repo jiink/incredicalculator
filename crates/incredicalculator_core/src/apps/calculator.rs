@@ -1589,7 +1589,7 @@ impl IcApp for Calculator {
         );
     }
 
-    fn on_enter(&mut self) {
+    fn on_enter(&mut self, _platform: &mut dyn IcPlatform) {
         self.shift_tap_pending = false;
     }
 }

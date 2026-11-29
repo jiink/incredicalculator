@@ -162,7 +162,7 @@ impl IcApp for RangeMapperCalculator {
         false
     }
 
-    fn on_enter(&mut self) {
+    fn on_enter(&mut self, _platform: &mut dyn IcPlatform) {
         ()
     }
 

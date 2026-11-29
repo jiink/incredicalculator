@@ -536,7 +536,7 @@ impl IcApp for ScaleKeys {
         self.arp_mode != ArpMode::Off && self.has_active_notes()
     }
 
-    fn on_enter(&mut self) {
+    fn on_enter(&mut self, _platform: &mut dyn IcPlatform) {
         // The shell releases our notes when leaving, so start from silence.
         self.held = [None; KEY_COUNT];
         self.latched = [None; KEY_COUNT];

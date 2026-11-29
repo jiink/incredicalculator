@@ -49,7 +49,12 @@ pub struct ScriptApp {
     icon: Option<PackedVitmap>,
     /// A bad header field, shown instead of running the script.
     header_error: Option<String>,
-    source: Cow<'static, str>,
+    /// The file the script came from, like `bouncer.lua`.
+    file_name: String,
+    /// The script's code, or `None` to read it from the platform's script
+    /// storage each time the app is opened. Scripts on the drive aren't kept
+    /// in RAM while closed, so having many of them doesn't use up the heap.
+    source: Option<Cow<'static, str>>,
     /// Only present while the app is open, so a closed script holds no
     /// engine memory. Its state starts over each time it is opened.
     engine: Option<ActiveEngine>,
@@ -65,14 +70,24 @@ pub struct ScriptApp {
 impl ScriptApp {
     /// `file_name` (like `bouncer.lua`), without its extension, is the app
     /// name unless the script's header gives a title. The script itself
-    /// doesn't run until the app is opened.
+    /// doesn't run until the app is opened. The app keeps `source`; for
+    /// scripts in the platform's storage, use [`ScriptApp::from_storage`].
     pub fn new(file_name: &str, source: impl Into<Cow<'static, str>>) -> Self {
+        let source = source.into();
+        let mut app = Self::from_storage(file_name, &source);
+        app.source = Some(source);
+        app
+    }
+
+    /// Like [`ScriptApp::new`], but only reads the header from `source` and
+    /// keeps none of it: the code is read again from the platform's script
+    /// storage (see [`IcPlatform::read_script`]) when the app is opened.
+    pub fn from_storage(file_name: &str, source: &str) -> Self {
         let file_stem = file_name
             .strip_suffix(crate::platform::SCRIPT_EXTENSION)
             .and_then(|stem| stem.strip_suffix('.'))
             .unwrap_or(file_name);
-        let source = source.into();
-        let (meta, header_error) = ScriptMeta::parse(&source);
+        let (meta, header_error) = ScriptMeta::parse(source);
         Self {
             name: meta.title.unwrap_or_else(|| String::from(file_stem)),
             color: meta
@@ -82,7 +97,8 @@ impl ScriptApp {
             repeat_actions: meta.repeat,
             icon: meta.icon,
             header_error,
-            source,
+            file_name: String::from(file_name),
+            source: None,
             engine: None,
             host: ScriptHost::new(),
             error: None,
@@ -103,8 +119,9 @@ impl ScriptApp {
         self.pressed = [false; IcKey::COUNT];
     }
 
-    /// Starts the script from scratch, with a fresh host.
-    fn load(&mut self) {
+    /// Starts the script from scratch, with a fresh host, reading its code
+    /// from `platform` if it isn't kept.
+    fn load(&mut self, platform: &mut dyn IcPlatform) {
         self.engine = None;
         self.error = None;
         self.reset_host();
@@ -112,7 +129,23 @@ impl ScriptApp {
             self.fail(error);
             return;
         }
-        match ActiveEngine::load(&self.source, &mut self.host) {
+        let read;
+        let source = match &self.source {
+            Some(source) => source.as_ref(),
+            None => match platform.read_script(&self.file_name) {
+                Some(source) => {
+                    read = source;
+                    read.as_str()
+                }
+                None => {
+                    let error = alloc::format!("couldn't read {} from storage", self.file_name);
+                    self.fail(error);
+                    return;
+                }
+            },
+        };
+        // The code read from storage is dropped once compiled.
+        match ActiveEngine::load(source, &mut self.host) {
             Ok(engine) => self.engine = Some(engine),
             Err(error) => self.fail(error),
         }
@@ -284,8 +317,8 @@ impl IcApp for ScriptApp {
         (self.realtime && self.error.is_none()) || self.host.beeping()
     }
 
-    fn on_enter(&mut self) {
-        self.load();
+    fn on_enter(&mut self, platform: &mut dyn IcPlatform) {
+        self.load(platform);
         self.run(|engine, host| engine.init(host));
     }
 
@@ -426,7 +459,7 @@ mod tests {
         let (name, source) = crate::script::EXAMPLE_SCRIPT;
         let mut app = ScriptApp::new(name, source);
         assert!(app.engine.is_none());
-        app.on_enter();
+        app.on_enter(&mut FakePlatform::default());
         assert!(app.engine.is_some());
         app.on_exit();
         assert!(app.engine.is_none());
@@ -436,20 +469,20 @@ mod tests {
     fn errors_are_reported_not_panicked() {
         let mut app = ScriptApp::new("broken", test_sources::RUNTIME_ERROR);
         assert!(app.error.is_none());
-        app.on_enter();
+        app.on_enter(&mut FakePlatform::default());
         let mut platform = FakePlatform::default();
         app.run(|engine, host| engine.update(host, &mut platform));
         assert!(app.error.as_deref().unwrap().contains("undefined_fn"));
         assert!(app.engine.is_none());
         // Reopening retries from a clean slate.
-        app.on_enter();
+        app.on_enter(&mut FakePlatform::default());
         assert!(app.error.is_none());
 
         // The script only runs, and fails, once it is opened.
         let mut app = ScriptApp::new("syntax", test_sources::SYNTAX_ERROR);
         assert!(app.error.is_none());
         assert_eq!(app.name(), "syntax");
-        app.on_enter();
+        app.on_enter(&mut FakePlatform::default());
         assert!(app.error.is_some());
     }
 
@@ -504,7 +537,7 @@ mod tests {
         assert!(matches!(app.icon(), AppIcon::Initials("Bad Icon")));
         assert!(app.error.is_none());
 
-        app.on_enter();
+        app.on_enter(&mut FakePlatform::default());
         assert!(app.engine.is_none());
         let error = app.error.as_deref().expect("an error once opened");
         assert!(error.starts_with("header: icon:"), "{error}");

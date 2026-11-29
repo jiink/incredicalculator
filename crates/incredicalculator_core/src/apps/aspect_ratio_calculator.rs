@@ -273,7 +273,7 @@ impl IcApp for AspectRatioCalculator {
         false
     }
 
-    fn on_enter(&mut self) {
+    fn on_enter(&mut self, _platform: &mut dyn crate::platform::IcPlatform) {
         ()
     }
 

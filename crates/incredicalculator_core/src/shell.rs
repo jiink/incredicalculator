@@ -175,19 +175,17 @@ impl IcShell {
         }
         self.scripts_version = Some(version);
 
-        let files: Vec<(String, String)> = match platform.list_scripts() {
-            None => {
-                crate::script::EXAMPLE_SCRIPTS
-                    .iter()
-                    .map(|&(file_name, source)| (file_name.into(), source.into()))
-                    .collect()
-            }
+        // Each script's code, if bundled into the firmware; scripts in the
+        // platform's storage are read one at a time below, and only their
+        // headers are kept.
+        let files: Vec<(String, Option<&'static str>)> = match platform.list_scripts() {
+            None => crate::script::EXAMPLE_SCRIPTS
+                .iter()
+                .map(|&(file_name, source)| (file_name.into(), Some(source)))
+                .collect(),
             Some(mut names) => {
                 names.sort();
-                names
-                    .into_iter()
-                    .filter_map(|name| platform.read_script(&name).map(|source| (name, source)))
-                    .collect()
+                names.into_iter().map(|name| (name, None)).collect()
             }
         };
 
@@ -201,7 +199,18 @@ impl IcShell {
             .collect();
         // For each old script: its new index, and whether its code changed.
         let mut moved: Vec<Option<(usize, bool)>> = vec![None; old_keys.len()];
-        for (file_name, source) in files {
+        for (file_name, bundled) in files {
+            let read;
+            let source = match bundled {
+                Some(source) => source,
+                None => match platform.read_script(&file_name) {
+                    Some(source) => {
+                        read = source;
+                        read.as_str()
+                    }
+                    None => continue,
+                },
+            };
             let key = ScriptKey {
                 source_hash: fnv1a(source.as_bytes()),
                 file_name,
@@ -213,7 +222,12 @@ impl IcShell {
             if let Some(i) = old {
                 moved[i] = Some((self.apps.len(), reused.is_none()));
             }
-            let app = reused.unwrap_or_else(|| Box::new(ScriptApp::new(&key.file_name, source)));
+            let app = reused.unwrap_or_else(|| {
+                Box::new(match bundled {
+                    Some(source) => ScriptApp::new(&key.file_name, source),
+                    None => ScriptApp::from_storage(&key.file_name, source),
+                })
+            });
             self.apps.push(app);
             self.script_keys.push(key);
         }
@@ -227,7 +241,7 @@ impl IcShell {
                 Some((new_idx, changed)) => {
                     self.active_app_idx = Some(new_idx);
                     if changed {
-                        self.apps[new_idx].on_enter();
+                        self.apps[new_idx].on_enter(platform);
                     }
                 }
                 None => {
@@ -279,7 +293,7 @@ impl IcShell {
                 self.apps[idx].on_exit();
                 self.apps[idx].send_hid(platform);
                 self.audio.release_all();
-                self.apps[idx].on_enter();
+                self.apps[idx].on_enter(platform);
             }
             return true;
         }
@@ -290,7 +304,7 @@ impl IcShell {
             self.audio.release_all();
         }
         self.active_app_idx = Some(idx);
-        self.apps[idx].on_enter();
+        self.apps[idx].on_enter(platform);
         true
     }
 
@@ -756,11 +770,11 @@ impl IcShell {
             .filter(|action| !matches!(action, SelectorAction::None))
     }
 
-    fn run_selector_action(&mut self, key: IcKey) {
+    fn run_selector_action(&mut self, key: IcKey, platform: &mut dyn IcPlatform) {
         match self.selector_action(key) {
             Some(SelectorAction::Launch(idx)) => {
                 self.active_app_idx = Some(idx);
-                self.apps[idx].on_enter();
+                self.apps[idx].on_enter(platform);
             }
             Some(SelectorAction::PreviousPage) if self.selector_page > 0 => {
                 self.selector_page -= 1;
@@ -1061,7 +1075,7 @@ impl IcShell {
             && self.key_states[key as usize].just_released
         {
             self.selector_pressed = None;
-            self.run_selector_action(key);
+            self.run_selector_action(key, platform);
         }
         if backspace_closes_menu || menu_chord {
             if let Some(idx) = self.active_app_idx {
@@ -1077,7 +1091,7 @@ impl IcShell {
                 self.settings_menu.close(platform);
             } else if let Some(prev) = self.last_active_app_idx {
                 self.active_app_idx = Some(prev);
-                self.apps[prev].on_enter();
+                self.apps[prev].on_enter(platform);
             }
         }
         self.run_key_repeat(platform, &ctx);
@@ -1181,10 +1195,10 @@ mod tests {
             .collect()
     }
 
-    fn open_last_app(shell: &mut IcShell) -> usize {
+    fn open_last_app(shell: &mut IcShell, platform: &mut FakePlatform) -> usize {
         let idx = shell.apps.len() - 1;
         shell.active_app_idx = Some(idx);
-        shell.apps[idx].on_enter();
+        shell.apps[idx].on_enter(platform);
         idx
     }
 
@@ -1199,7 +1213,7 @@ mod tests {
         shell.update(&mut platform);
         let idx = app_index(&shell, "One").unwrap();
         shell.active_app_idx = Some(idx);
-        shell.apps[idx].on_enter();
+        shell.apps[idx].on_enter(&mut platform);
         shell.update(&mut platform);
 
         // A computer saves a new version to the drive while the app is open.
@@ -1246,7 +1260,7 @@ mod tests {
         let mut platform = FakePlatform::with_scripts(&[("app.lua", "-- title: Old")]);
         let mut shell = IcShell::new();
         shell.update(&mut platform);
-        let idx = open_last_app(&mut shell);
+        let idx = open_last_app(&mut shell, &mut platform);
 
         platform.set_script("app.lua", Some("-- title: New"));
         shell.update(&mut platform);
@@ -1259,7 +1273,7 @@ mod tests {
         let mut platform = FakePlatform::with_scripts(&[("a.lua", ""), ("b.lua", "")]);
         let mut shell = IcShell::new();
         shell.update(&mut platform);
-        open_last_app(&mut shell);
+        open_last_app(&mut shell, &mut platform);
 
         platform.set_script("b.lua", None);
         shell.update(&mut platform);
