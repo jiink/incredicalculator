@@ -30,6 +30,13 @@ the left stick (or press the d-pad) and pull the triggers, with
 `gamepad_press`/`gamepad_release`/`gamepad_axis`. Like any app that sends
 input, it asks first: press Enter (`=`) to allow it.
 
+`sound.lua` is the smallest use of the sound API: hold 1-8 for a scale with
+`note_on`/`note_off`, or press `=` for a chord of three `beep`s.
+
+`morse.lua` is a Morse code trainer: tap dots and dashes (hold `=` as a
+straight key, or `4`/`6`) and the path lights up on a Morse tree as you key,
+with a sidetone from `note_on`/`beep`. `*` starts a practice mode.
+
 `vitmap.lua` is the smallest use of `vitmap`: it pastes in a picture exported
 from the vitmap editor and draws it twice. The same picture is its menu icon,
 through the `icon:` field of its header comment.
