@@ -5,8 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Incredicalculator</title>
     <!-- Material Design 3 styling from Beer CSS. -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/beercss@5.0.3/dist/cdn/beer.min.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/beercss@5.0.3/dist/cdn/beer.scoped.min.css" />
     <link rel="icon" type="image/svg+xml" href="shared/logo.svg" />
+    <link rel="stylesheet" href="shared/sim.css" />
     <link rel="stylesheet" href="shared/theme.css" />
     <style>
       :root {
@@ -15,14 +16,32 @@
            installed, so start with the system's own UI font instead. */
         --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
       }
+      body {
+        margin: 0;
+        background: var(--surface);
+        color: var(--on-surface);
+        font-family: var(--font);
+      }
+      /* The calculator has its own look, so it sits outside Beer's scope. */
+      #simulator {
+        display: flex;
+        justify-content: center;
+        margin-block: 2rem;
+      }
     </style>
   </head>
-  <body class="dark">
-    <main class="responsive">
-      <section class="center-align" style="padding-block: 2rem">
+  <body>
+    <main>
+      <section class="beer dark">
+      <div class="responsive center-align" style="padding-top: 2rem">
         <h1><img src="shared/logo.svg" alt="Incredicalculator" style="width: min(32rem, 90%); height: auto" /></h1>
         <img src="shared/hero.jpg" alt="The Incredicalculator" style="width: min(40rem, 100%); height: auto; border-radius: 1rem" />
         <p class="large-text">An open-source programmer calculator you can build, script, or run in your browser</p>
+      </div>
+      </section>
+      <div id="simulator"></div>
+      <section class="beer dark">
+      <div class="responsive center-align" style="padding-bottom: 2rem">
         <nav class="center-align wrap">
           <a class="button large" href="sim/"><i>calculate</i><span>Try the simulator</span></a>
           <a class="button large" href="editor/"><i>code</i><span>Write a script</span></a>
@@ -47,7 +66,9 @@
           <li>Modular enclosure</li>
           <li>Optional PSRAM footprint for expanded RAM</li>
         </ul>
+      </div>
       </section>
     </main>
+    <script type="module" src="shared/home.js"></script>
   </body>
 </html>
