@@ -4,7 +4,7 @@
 //! calls [`ic_update`] every few game ticks. Drawing is turned into a list of
 //! [`Bar`]s, which the plugin shows as stretched `block_display` entities.
 //! Every shape is made of bars: lines are bars, rectangles are one filled bar
-//! plus four edge bars, rounded corners are a few short bars, and polygons are
+//! plus four edge bars (rounded corners are drawn square), and polygons are
 //! drawn as their outline only.
 
 use core::fmt;
@@ -52,11 +52,6 @@ pub struct Bar {
 const LAYER_CELL: u32 = 8;
 const LAYER_COLS: usize = CANVAS_WIDTH.div_ceil(LAYER_CELL) as usize;
 const LAYER_ROWS: usize = CANVAS_HEIGHT.div_ceil(LAYER_CELL) as usize;
-
-/// Rounded corners are filled with at most this many strips each.
-const MAX_CORNER_STRIPS: u32 = 4;
-/// Arc segments per rounded corner outline.
-const CORNER_ARC_SEGMENTS: u32 = 3;
 
 struct MinecraftPlatform {
     /// The bars of the frame being drawn.
@@ -198,61 +193,10 @@ impl IcPlatform for MinecraftPlatform {
         stroke_color: RGB8,
         stroke_width: u32,
         fill_color: Option<RGB8>,
-        corner_radius: u32,
+        _corner_radius: u32,
     ) {
-        let (lo, hi) = corners(start, end);
-        let size = hi - lo;
-        let r = (corner_radius as f32).min(size.x * 0.5).min(size.y * 0.5);
-        if r < 1.0 {
-            self.draw_rectangle(start, end, stroke_color, stroke_width, fill_color);
-            return;
-        }
-
-        if let Some(fill) = fill_color {
-            // The middle band, then strips narrowing towards the top and
-            // bottom edges to follow the corners' curve.
-            self.push_fill(Vec2::new(lo.x, lo.y + r), Vec2::new(hi.x, hi.y - r), fill);
-            let strips = (r as u32).div_ceil(2).clamp(1, MAX_CORNER_STRIPS);
-            let strip_height = r / strips as f32;
-            for strip in 0..strips {
-                let top = strip as f32 * strip_height;
-                // Distance from the corners' centers to this strip's middle.
-                let d = r - (top + strip_height * 0.5);
-                let inset = r - (r * r - d * d).max(0.0).sqrt();
-                let x0 = lo.x + inset;
-                let x1 = hi.x - inset;
-                self.push_fill(
-                    Vec2::new(x0, lo.y + top),
-                    Vec2::new(x1, lo.y + top + strip_height),
-                    fill,
-                );
-                self.push_fill(
-                    Vec2::new(x0, hi.y - top - strip_height),
-                    Vec2::new(x1, hi.y - top),
-                    fill,
-                );
-            }
-        }
-
-        if stroke_width > 0 {
-            // Corner centers, in order around the outline, with the angle
-            // each corner's arc starts at.
-            let centers = [
-                (Vec2::new(hi.x - r, lo.y + r), -core::f32::consts::FRAC_PI_2),
-                (Vec2::new(hi.x - r, hi.y - r), 0.0),
-                (Vec2::new(lo.x + r, hi.y - r), core::f32::consts::FRAC_PI_2),
-                (Vec2::new(lo.x + r, lo.y + r), core::f32::consts::PI),
-            ];
-            let mut points = Vec::with_capacity(4 * (CORNER_ARC_SEGMENTS as usize + 1));
-            for (center, start_angle) in centers {
-                for step in 0..=CORNER_ARC_SEGMENTS {
-                    let angle = start_angle
-                        + core::f32::consts::FRAC_PI_2 * step as f32 / CORNER_ARC_SEGMENTS as f32;
-                    points.push(center + Vec2::new(angle.cos(), angle.sin()) * r);
-                }
-            }
-            self.push_outline(&points, stroke_width as f32, stroke_color);
-        }
+        // Corners are left square.
+        self.draw_rectangle(start, end, stroke_color, stroke_width, fill_color);
     }
 
     fn draw_triangle(
