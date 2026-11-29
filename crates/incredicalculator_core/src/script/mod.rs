@@ -76,6 +76,34 @@ pub const INPUT_CAPACITY: usize = 40;
 /// Most HID changes (keys, gamepad buttons and gamepad axes) a script may
 /// make in one frame, before they are sent. Consecutive axis moves count once.
 pub const MAX_HID_REPORTS: usize = 32;
+/// Notes a script can sound at once, one per channel (1-based in scripts).
+pub const NOTE_CHANNELS: usize = crate::audio_engine::MAX_VOICES;
+
+/// What a script wants one note channel to play. The app hands it to the
+/// synth after each hook.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScriptNote {
+    /// The MIDI note to sound, or `None` for silence.
+    pub note: Option<u8>,
+    /// Start the note over even if it is already sounding, as a new
+    /// `note_on` or `beep` does.
+    pub restart: bool,
+    /// How long a `beep` lasts, in milliseconds. Its end is set from this
+    /// when the synth starts it, since hooks besides `update` don't see the
+    /// current time.
+    pub beep_ms: Option<u64>,
+    /// When the sounding `beep` ends, in `millis`.
+    pub until: Option<u64>,
+}
+
+impl ScriptNote {
+    const SILENT: Self = Self {
+        note: None,
+        restart: false,
+        beep_ms: None,
+        until: None,
+    };
+}
 
 /// A `math_input` box: the number and expression entry the compiled apps
 /// use, with the same keys.
@@ -105,6 +133,8 @@ pub struct ScriptHost {
     pub hid_connected: bool,
     /// Whether the person let this app session send keys and gamepad input.
     pub hid_permission: HidPermission,
+    /// The notes the script is playing, by channel.
+    pub notes: [ScriptNote; NOTE_CHANNELS],
 }
 
 /// Whether a scripted app may send keys and gamepad input to the computer.
@@ -133,7 +163,35 @@ impl ScriptHost {
             hid_reports: Vec::new(),
             hid_connected: false,
             hid_permission: HidPermission::Unasked,
+            notes: [ScriptNote::SILENT; NOTE_CHANNELS],
         }
+    }
+
+    /// Starts `note` on `channel` (0-based), from the beginning even if it
+    /// is already sounding, for `beep_ms` or until let go.
+    pub fn play_note(&mut self, channel: usize, note: u8, beep_ms: Option<u64>) {
+        self.notes[channel] = ScriptNote {
+            note: Some(note),
+            restart: true,
+            beep_ms,
+            until: None,
+        };
+    }
+
+    /// Lets the note on `channel` (0-based) go.
+    pub fn stop_note(&mut self, channel: usize) {
+        self.notes[channel] = ScriptNote::SILENT;
+    }
+
+    pub fn stop_all_notes(&mut self) {
+        for channel in 0..NOTE_CHANNELS {
+            self.stop_note(channel);
+        }
+    }
+
+    /// Whether a `beep` is still waiting to end.
+    pub fn beeping(&self) -> bool {
+        self.notes.iter().any(|note| note.beep_ms.is_some())
     }
 
     /// Queues a report for the computer, or fails once the per-call cap is

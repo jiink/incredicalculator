@@ -19,8 +19,8 @@ use tsuki::context::{Args, Context, Ret};
 use tsuki::{CallError, Class, Lua, Ref, RegKey, Table, Thread, Value, fp};
 
 use super::{
-    INPUT_CAPACITY, MAX_INPUTS, ScriptEngine, ScriptHost, ScriptInput, align_from_name,
-    color_from_int, key_action,
+    INPUT_CAPACITY, MAX_INPUTS, NOTE_CHANNELS, ScriptEngine, ScriptHost, ScriptInput,
+    align_from_name, color_from_int, key_action,
 };
 use crate::app::InputContext;
 use crate::graphics::draw_shapes;
@@ -316,6 +316,10 @@ fn register_api(lua: &Lua<Host>) {
     g.set_str_key("gamepad_press", fp!(gamepad_press));
     g.set_str_key("gamepad_release", fp!(gamepad_release));
     g.set_str_key("gamepad_axis", fp!(gamepad_axis));
+    g.set_str_key("note_on", fp!(note_on));
+    g.set_str_key("note_off", fp!(note_off));
+    g.set_str_key("notes_off", fp!(notes_off));
+    g.set_str_key("beep", fp!(beep));
 
     // Standard functions tsuki doesn't implement yet.
     if let Value::Table(table) = g.get_str_key("table") {
@@ -558,6 +562,71 @@ fn gamepad_axis(cx: Cx) -> FnResult {
 fn hid_connected(cx: Cx) -> FnResult {
     let connected = cx.associated_data().get().hid_connected;
     cx.push(connected)?;
+    Ok(cx.into())
+}
+
+// ---- Sound ----
+
+/// The MIDI note number in argument `n`, 0-127 (60 is middle C).
+fn midi_note(cx: &Cx, n: usize) -> Result<u8, Box<dyn Error>> {
+    let arg = cx.arg(n);
+    let note = arg.to_int()?;
+    u8::try_from(note)
+        .ok()
+        .filter(|&note| note <= 127)
+        .ok_or_else(|| arg.error(format!("notes are 0-127, not {note}")))
+}
+
+/// The 0-based note channel in optional argument `n`, written 1-based and
+/// defaulting to 1.
+fn note_channel(cx: &Cx, n: usize) -> Result<usize, Box<dyn Error>> {
+    let arg = cx.arg(n);
+    let channel = arg.to_nilable_int(false)?.unwrap_or(1);
+    usize::try_from(channel)
+        .ok()
+        .filter(|channel| (1..=NOTE_CHANNELS).contains(channel))
+        .map(|channel| channel - 1)
+        .ok_or_else(|| {
+            arg.error(format!(
+                "note channels are 1-{NOTE_CHANNELS}, not {channel}"
+            ))
+        })
+}
+
+/// `note_on(note, [channel])`: plays a MIDI note until `note_off`, replacing
+/// whatever the channel was playing.
+fn note_on(cx: Cx) -> FnResult {
+    let note = midi_note(&cx, 1)?;
+    let channel = note_channel(&cx, 2)?;
+    cx.associated_data().get().play_note(channel, note, None);
+    Ok(cx.into())
+}
+
+/// `note_off([channel])`: lets the channel's note fade out.
+fn note_off(cx: Cx) -> FnResult {
+    let channel = note_channel(&cx, 1)?;
+    cx.associated_data().get().stop_note(channel);
+    Ok(cx.into())
+}
+
+/// `notes_off()`: lets every channel's note fade out.
+fn notes_off(cx: Cx) -> FnResult {
+    cx.associated_data().get().stop_all_notes();
+    Ok(cx.into())
+}
+
+/// `beep(note, ms, [channel])`: plays a MIDI note for `ms` milliseconds.
+fn beep(cx: Cx) -> FnResult {
+    let note = midi_note(&cx, 1)?;
+    let ms_arg = cx.arg(2);
+    let ms = ms_arg.to_int()?;
+    if ms < 0 {
+        return Err(ms_arg.error("a beep can't last less than 0 ms"));
+    }
+    let channel = note_channel(&cx, 3)?;
+    cx.associated_data()
+        .get()
+        .play_note(channel, note, Some(ms as u64));
     Ok(cx.into())
 }
 

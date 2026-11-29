@@ -227,6 +227,22 @@ end
 | `is_down(key)` | whether a key (named like `on_key`'s `key`) is held now |
 | `print(...)` | writes to the log: browser console on web, terminal on PC. Discarded on the calculator. At most 8 lines per hook call are kept. |
 
+## Sound
+
+Scripts play notes on the calculator's synth: one note per channel, channels 1–3 (left out, the channel is 1). Notes are [MIDI note numbers](https://en.wikipedia.org/wiki/Piano_key_frequencies) 0–127: 60 is middle C, 69 is A 440 Hz, and each step is a semitone.
+
+| Function | Does |
+|---|---|
+| `note_on(note, [channel])` | Plays `note` until `note_off`. Replaces the channel's note, starting over even if it's the same one. |
+| `note_off([channel])` | Lets the channel's note fade out. |
+| `notes_off()` | Lets every channel's note fade out. |
+| `beep(note, ms, [channel])` | Plays `note` for `ms` milliseconds, then lets it fade out. Works without `realtime: true`. |
+
+- **Sound:** every note uses the same short, plucky tone. The volume is the calculator's volume setting.
+- **When it plays:** notes start after the hook that asked for them returns, so a `note_on` and `note_off` in the same call play nothing.
+- **Let go for you:** every note fades out when you leave the app, when the script stops with an error, and when it reloads.
+- **Holding:** to play a note while a key is held, `note_on` in `on_key` and `note_off` in `on_key_up`.
+
 ## Typing on the computer (USB keyboard)
 
 Plugged into a computer, the calculator is a USB keyboard with media keys (and a gamepad, below) as well as a drive, so a script can press keys there: a macropad, a shortcut pad, a media remote. See `macropad.lua`. The keyboard stays silent until a script presses something.

@@ -6,7 +6,7 @@ use glam::Vec2;
 use rgb::RGB8;
 
 use crate::app::{AppIcon, IcApp, InputContext};
-use crate::audio_engine::AudioEngine;
+use crate::audio_engine::{AudioEngine, AudioPatch, NoteId};
 use crate::graphics::vm1::PackedVitmap;
 use crate::input::IcKey;
 use crate::platform::{CANVAS_HEIGHT, CANVAS_WIDTH, IcPlatform, rgb8_hex};
@@ -15,6 +15,18 @@ use crate::text::{HAlign, TextStyle, draw_text, wrap_text};
 
 /// Card colors for scripts that don't pick their own, chosen by name hash.
 const DEFAULT_COLORS: [u32; 6] = [0x2A6F97, 0x6A4C93, 0x1B998B, 0xC05746, 0x8D6A9F, 0x3D5A80];
+
+/// The sound every script's notes play with: a quick pluck, so short beeps
+/// are heard as notes.
+const SCRIPT_PATCH: AudioPatch = AudioPatch {
+    attack_ms: 0,
+    release_ms: 250,
+    triangle_mix: 170,
+    square_mix: 34,
+    vibrato_depth_cents: 0,
+};
+/// The synth source of a script's first note channel; the rest follow it.
+const NOTE_SOURCE_BASE: u32 = 0x5343_0000;
 
 const ERROR_TEXT_SIZE: f32 = 5.0;
 const ERROR_MARGIN: f32 = 8.0;
@@ -123,9 +135,28 @@ impl ScriptApp {
         if let Err(error) = hook(engine, &mut self.host) {
             self.fail(error);
             self.engine = None;
+            // Nor its notes.
+            self.host.stop_all_notes();
             // A stopped script can't let its keys up itself.
             let released: alloc::vec::Vec<_> = self.host.hid.release_all().collect();
             self.host.hid_reports.extend(released);
+        }
+    }
+
+    /// Hands the notes the script wants to the synth.
+    fn play_notes(&mut self, audio: &mut AudioEngine) {
+        audio.set_patch(SCRIPT_PATCH);
+        let millis = self.host.millis;
+        for (channel, wanted) in self.host.notes.iter_mut().enumerate() {
+            let source = NoteId::new(NOTE_SOURCE_BASE + channel as u32);
+            if core::mem::take(&mut wanted.restart) {
+                audio.set_note(source, None);
+                wanted.until = wanted.beep_ms.map(|ms| millis.saturating_add(ms));
+            }
+            if wanted.until.is_some_and(|until| until <= millis) {
+                *wanted = Default::default();
+            }
+            audio.set_note(source, wanted.note);
         }
     }
 
@@ -249,7 +280,8 @@ impl IcApp for ScriptApp {
     }
 
     fn requires_realtime_updates(&self) -> bool {
-        self.realtime && self.error.is_none()
+        // Beeps end in `update`, so it has to keep running until they do.
+        (self.realtime && self.error.is_none()) || self.host.beeping()
     }
 
     fn on_enter(&mut self) {
@@ -313,13 +345,14 @@ impl IcApp for ScriptApp {
         &mut self,
         platform: &mut dyn IcPlatform,
         ctx: &InputContext,
-        _audio: &mut AudioEngine,
+        audio: &mut AudioEngine,
     ) {
         self.host.millis = platform.millis();
         self.host.hid_connected = platform.hid_connected();
         self.read_keys(ctx);
         self.run(|engine, host| engine.update(host, platform));
         self.flush_logs(platform);
+        self.play_notes(audio);
 
         if let Some(error) = &self.error {
             self.draw_error(platform, error);
