@@ -460,7 +460,9 @@ pub fn clear_settings() {
 }
 
 fn decode_hex(hex: &str) -> Option<[u8; SETTINGS_STORAGE_LEN]> {
-    if hex.len() != SETTINGS_STORAGE_LEN * 2 || !hex.is_ascii() {
+    // Blobs saved by older versions can be shorter; the core decodes the
+    // zeros they're padded with as defaults.
+    if hex.len() > SETTINGS_STORAGE_LEN * 2 || hex.len() % 2 != 0 || !hex.is_ascii() {
         return None;
     }
     let mut bytes = [0; SETTINGS_STORAGE_LEN];

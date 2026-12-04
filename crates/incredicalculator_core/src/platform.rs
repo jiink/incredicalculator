@@ -9,7 +9,7 @@ pub use crate::hid::HidReport;
 pub const CANVAS_WIDTH: u32 = 320;
 pub const CANVAS_HEIGHT: u32 = 240;
 /// Size of the opaque settings blob a platform persists between sessions.
-pub const SETTINGS_STORAGE_LEN: usize = 9;
+pub const SETTINGS_STORAGE_LEN: usize = 14;
 /// File extension of scripted apps (Lua), without the dot.
 pub const SCRIPT_EXTENSION: &str = "lua";
 /// Largest script file a platform should store, in bytes.

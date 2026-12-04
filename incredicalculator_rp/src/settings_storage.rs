@@ -35,8 +35,19 @@ impl SettingsStorage {
 
     pub async fn load(&mut self) -> Option<[u8; SETTINGS_STORAGE_LEN]> {
         let mut buffer = [0; DATA_BUFFER_LEN];
-        match self.map.fetch_item(&mut buffer, &SETTINGS_KEY).await {
-            Ok(data) => data,
+        // Blobs saved by older firmware can be shorter; the core decodes
+        // the zeros they're padded with as defaults.
+        match self
+            .map
+            .fetch_item::<&[u8]>(&mut buffer, &SETTINGS_KEY)
+            .await
+        {
+            Ok(data) => data.map(|data| {
+                let mut bytes = [0; SETTINGS_STORAGE_LEN];
+                let len = data.len().min(SETTINGS_STORAGE_LEN);
+                bytes[..len].copy_from_slice(&data[..len]);
+                bytes
+            }),
             Err(e) => {
                 warn!("settings: flash read failed: {}", e);
                 None

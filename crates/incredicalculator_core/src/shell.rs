@@ -103,6 +103,9 @@ pub struct IcShell {
     settings_open: bool,
     settings_menu: SettingsMenu,
     settings_loaded: bool,
+    /// Whether the app chosen in settings to start in has been opened (or
+    /// something else was opened first).
+    startup_app_opened: bool,
     key_states: [KeyState; IcKey::COUNT],
     show_startup_help: bool,
     modifiers: ModifierKeys,
@@ -139,7 +142,8 @@ impl IcShell {
             scripts_version: None,
             #[cfg(feature = "scripting")]
             script_keys: Vec::new(),
-            active_app_idx: Some(0),
+            // Chosen by `open_startup_app` on the first update.
+            active_app_idx: None,
             last_active_app_idx: None,
             selector_page: 0,
             selector_hints_started_at: None,
@@ -148,6 +152,7 @@ impl IcShell {
             settings_open: false,
             settings_menu: SettingsMenu::new(),
             settings_loaded: false,
+            startup_app_opened: false,
             key_states: [KeyState::default(); IcKey::COUNT],
             show_startup_help: true,
             modifiers: ModifierKeys::default(),
@@ -284,6 +289,7 @@ impl IcShell {
             return false;
         };
         self.show_startup_help = false;
+        self.startup_app_opened = true;
         if self.settings_open {
             self.settings_open = false;
             self.settings_menu.close(platform);
@@ -306,6 +312,25 @@ impl IcShell {
         self.active_app_idx = Some(idx);
         self.apps[idx].on_enter(platform);
         true
+    }
+
+    /// Opens the app chosen in settings to start in, or the apps menu.
+    fn open_startup_app(&mut self, platform: &mut dyn IcPlatform) {
+        self.startup_app_opened = true;
+        let names: Vec<&str> = self.apps.iter().map(|app| app.name()).collect();
+        let startup = self.settings_menu.startup_app().resolve(&names);
+        match startup {
+            Some(idx) => {
+                self.active_app_idx = Some(idx);
+                self.apps[idx].on_enter(platform);
+                self.selector_page = idx / APPS_PER_PAGE;
+            }
+            None => {
+                // The menu shows its own key hints.
+                self.show_startup_help = false;
+                self.selector_hints_started_at = Some(platform.millis());
+            }
+        }
     }
 
     /// Whether Shift and Super were in effect on the last update, as
@@ -914,9 +939,10 @@ impl IcShell {
         match repeat.target {
             KeyTarget::App(idx) => self.apps[idx].on_key(repeat.key, &repeat_ctx),
             KeyTarget::Settings => {
+                let names: Vec<&str> = self.apps.iter().map(|app| app.name()).collect();
                 if self
                     .settings_menu
-                    .handle_key(repeat.key, &repeat_ctx, platform)
+                    .handle_key(repeat.key, &repeat_ctx, platform, &names)
                 {
                     self.settings_open = false;
                     self.settings_menu.close(platform);
@@ -940,6 +966,9 @@ impl IcShell {
         }
         #[cfg(feature = "scripting")]
         self.sync_scripts(platform);
+        if !self.startup_app_opened {
+            self.open_startup_app(platform);
+        }
         for s in self.key_states.iter_mut() {
             s.just_pressed = s.is_down && !s.was_down;
             s.just_released = !s.is_down && s.was_down;
@@ -1029,7 +1058,8 @@ impl IcShell {
                 Some(KeyTarget::App(app_idx))
             } else if !input_consumed_by_shell {
                 if self.settings_open {
-                    if self.settings_menu.handle_key(key, &ctx, platform) {
+                    let names: Vec<&str> = self.apps.iter().map(|app| app.name()).collect();
+                    if self.settings_menu.handle_key(key, &ctx, platform, &names) {
                         self.settings_open = false;
                         self.settings_menu.close(platform);
                     }
@@ -1112,7 +1142,8 @@ impl IcShell {
             self.apps[appidx].update(platform, &app_ctx, &mut self.audio);
             self.apps[appidx].send_hid(platform);
         } else if self.settings_open {
-            self.settings_menu.draw(platform);
+            let names: Vec<&str> = self.apps.iter().map(|app| app.name()).collect();
+            self.settings_menu.draw(platform, &names);
         } else {
             let hint_opacity = self.selector_hints_started_at.map(|started_at| {
                 let elapsed = platform.millis().saturating_sub(started_at);

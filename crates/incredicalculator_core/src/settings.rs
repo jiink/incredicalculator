@@ -3,7 +3,7 @@ use crate::app::InputContext;
 use crate::fonts::{self, FontId};
 use crate::input::{IcKey, KeyMode};
 use crate::platform::{CANVAS_WIDTH, IcPlatform, SETTINGS_STORAGE_LEN, rgb8_hex};
-use crate::text::{HAlign, TextStyle, draw_text_f};
+use crate::text::{HAlign, TextStyle, draw_text_f, text_width};
 use crate::ui::{MathInput, MathInputMode};
 use glam::{IVec2, Vec2};
 use rgb::RGB8;
@@ -11,6 +11,7 @@ use rgb::RGB8;
 const VISIBLE_ENTRIES: usize = 5;
 const ENTRY_HEIGHT: i32 = 31;
 const INPUT_CHAR_LIMIT: usize = 10;
+const MIN_CHOICE_SCALE: f32 = 2.5;
 
 #[derive(Clone, Copy)]
 enum IntegerSettingKind {
@@ -28,6 +29,68 @@ enum CheckboxSettingKind {
 enum ChoiceSettingKind {
     KeyMode,
     Font,
+    StartupApp,
+}
+
+/// Which app the shell opens when it starts.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StartupApp {
+    /// Nothing chosen yet: the first app (the programmer calculator).
+    Default,
+    /// The apps menu.
+    Menu,
+    /// The app whose name hashes to this (see [`app_name_hash`]). Apps are
+    /// found by name so scripted apps can be picked too.
+    App(u32),
+}
+
+/// FNV-1a of an app's name, as stored for [`StartupApp::App`].
+pub fn app_name_hash(name: &str) -> u32 {
+    name.bytes().fold(0x811C_9DC5, |hash, b| {
+        (hash ^ b as u32).wrapping_mul(0x0100_0193)
+    })
+}
+
+impl StartupApp {
+    /// The index of the app to open in `app_names`, or `None` for the menu
+    /// (also when the chosen app no longer exists).
+    pub fn resolve(self, app_names: &[&str]) -> Option<usize> {
+        match self {
+            StartupApp::Default => (!app_names.is_empty()).then_some(0),
+            StartupApp::Menu => None,
+            StartupApp::App(hash) => app_names
+                .iter()
+                .position(|name| app_name_hash(name) == hash),
+        }
+    }
+
+    /// Position among the options the menu cycles through: the apps menu,
+    /// then each app. `None` when the chosen app no longer exists.
+    fn option_index(self, app_names: &[&str]) -> Option<usize> {
+        match self {
+            StartupApp::Menu => Some(0),
+            _ => self.resolve(app_names).map(|idx| idx + 1),
+        }
+    }
+
+    fn next(self, app_names: &[&str]) -> Self {
+        let next = self
+            .option_index(app_names)
+            .map_or(0, |idx| (idx + 1) % (app_names.len() + 1));
+        match next {
+            0 => StartupApp::Menu,
+            idx => StartupApp::App(app_name_hash(app_names[idx - 1])),
+        }
+    }
+
+    fn label<'a>(self, app_names: &[&'a str]) -> &'a str {
+        match self {
+            StartupApp::Menu => "Apps menu",
+            _ => self
+                .resolve(app_names)
+                .map_or("(missing)", |idx| app_names[idx]),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -51,13 +114,13 @@ enum SettingDisplay {
     },
 }
 
-enum EntryValue {
+enum EntryValue<'a> {
     Integer { value: u32, suffix: &'static str },
     Checkbox { checked: bool },
-    Choice { label: &'static str },
+    Choice { label: &'a str },
 }
 
-const SETTINGS: [SettingEntry; 4] = [
+const SETTINGS: [SettingEntry; 5] = [
     SettingEntry {
         label: "Screen timeout",
         display: SettingDisplay::Integer {
@@ -79,6 +142,12 @@ const SETTINGS: [SettingEntry; 4] = [
         },
     },
     SettingEntry {
+        label: "Start in",
+        display: SettingDisplay::Choice {
+            kind: ChoiceSettingKind::StartupApp,
+        },
+    },
+    SettingEntry {
         label: "Show memory",
         display: SettingDisplay::Checkbox {
             kind: CheckboxSettingKind::ShowMemory,
@@ -90,6 +159,10 @@ const SETTINGS: [SettingEntry; 4] = [
 // ignored instead of being misread.
 const STORED_SETTINGS_MAGIC: [u8; 4] = *b"ICS1";
 
+const STARTUP_DEFAULT: u8 = 0;
+const STARTUP_MENU: u8 = 1;
+const STARTUP_APP: u8 = 2;
+
 /// The settings that persist between sessions.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct StoredSettings {
@@ -97,6 +170,7 @@ struct StoredSettings {
     key_mode: KeyMode,
     show_memory: bool,
     font: FontId,
+    startup_app: StartupApp,
 }
 
 const FLAG_SHOW_MEMORY: u8 = 0x10;
@@ -110,8 +184,9 @@ impl StoredSettings {
     // Layout: magic (4), screen timeout LE (4), then one byte holding the key
     // mode in the low nibble and flags plus the font index in the high
     // nibble. Blobs saved before those existed have them all clear, so they
-    // still decode. Integrity
-    // checking is left to the platform's storage.
+    // still decode. Then the startup app: a kind byte (0 when unset, so blobs
+    // that platforms padded with zeros still decode) and the app's name hash
+    // LE (4). Integrity checking is left to the platform's storage.
     fn encode(&self) -> [u8; SETTINGS_STORAGE_LEN] {
         let mut bytes = [0; SETTINGS_STORAGE_LEN];
         bytes[0..4].copy_from_slice(&STORED_SETTINGS_MAGIC);
@@ -128,6 +203,13 @@ impl StoredSettings {
         };
         let font = (self.font.to_index() << FONT_SHIFT) & FONT_MASK;
         bytes[8] = key_mode | flags | font;
+        let (kind, hash) = match self.startup_app {
+            StartupApp::Default => (STARTUP_DEFAULT, 0),
+            StartupApp::Menu => (STARTUP_MENU, 0),
+            StartupApp::App(hash) => (STARTUP_APP, hash),
+        };
+        bytes[9] = kind;
+        bytes[10..14].copy_from_slice(&hash.to_le_bytes());
         bytes
     }
 
@@ -146,11 +228,18 @@ impl StoredSettings {
             2 => KeyMode::Toggle,
             _ => return None,
         };
+        let startup_app = match bytes[9] {
+            STARTUP_DEFAULT => StartupApp::Default,
+            STARTUP_MENU => StartupApp::Menu,
+            STARTUP_APP => StartupApp::App(u32::from_le_bytes(bytes[10..14].try_into().unwrap())),
+            _ => return None,
+        };
         Some(Self {
             screen_timeout_seconds: u32::from_le_bytes(bytes[4..8].try_into().unwrap()),
             key_mode,
             show_memory: flags & FLAG_SHOW_MEMORY != 0,
             font,
+            startup_app,
         })
     }
 }
@@ -162,6 +251,7 @@ pub struct SettingsMenu {
     sticky_keys_enabled: bool,
     key_mode: KeyMode,
     show_memory: bool,
+    startup_app: StartupApp,
     value_input: MathInput<INPUT_CHAR_LIMIT>,
     /// What the platform currently has stored, or `None` before `load`.
     persisted: Option<StoredSettings>,
@@ -176,6 +266,7 @@ impl SettingsMenu {
             sticky_keys_enabled: false,
             key_mode: KeyMode::Toggle,
             show_memory: false,
+            startup_app: StartupApp::Default,
             value_input: MathInput::new(
                 IVec2::new(200, 38),
                 IVec2::new(112, 23),
@@ -198,6 +289,10 @@ impl SettingsMenu {
         self.show_memory
     }
 
+    pub fn startup_app(&self) -> StartupApp {
+        self.startup_app
+    }
+
     /// Applies the settings saved by a previous session, if there are any.
     pub fn load(&mut self, platform: &mut dyn IcPlatform) {
         if let Some(stored) = platform
@@ -207,6 +302,7 @@ impl SettingsMenu {
             platform.set_screen_timeout_seconds(stored.screen_timeout_seconds);
             self.key_mode = stored.key_mode;
             self.show_memory = stored.show_memory;
+            self.startup_app = stored.startup_app;
             fonts::set_system_font(stored.font);
         }
         self.persisted = Some(self.stored_settings(platform));
@@ -227,6 +323,7 @@ impl SettingsMenu {
             key_mode: self.key_mode,
             show_memory: self.show_memory,
             font: fonts::system_font(),
+            startup_app: self.startup_app,
         }
     }
 
@@ -247,11 +344,13 @@ impl SettingsMenu {
         }
     }
 
+    /// `app_names` lists every app, in order, for picking the startup app.
     pub fn handle_key(
         &mut self,
         key: IcKey,
         ctx: &InputContext,
         platform: &mut dyn IcPlatform,
+        app_names: &[&str],
     ) -> bool {
         if self.editing_value {
             match key {
@@ -302,6 +401,9 @@ impl SettingsMenu {
                         ChoiceSettingKind::Font => {
                             fonts::set_system_font(fonts::system_font().next())
                         }
+                        ChoiceSettingKind::StartupApp => {
+                            self.startup_app = self.startup_app.next(app_names)
+                        }
                     },
                 }
             }
@@ -311,7 +413,7 @@ impl SettingsMenu {
         false
     }
 
-    pub fn draw(&mut self, platform: &mut dyn IcPlatform) {
+    pub fn draw(&mut self, platform: &mut dyn IcPlatform, app_names: &[&str]) {
         platform.clear(rgb8_hex(0x000000));
         draw_text_f(
             platform,
@@ -334,20 +436,22 @@ impl SettingsMenu {
                 Some(rgb8_hex(if selected { 0x303030 } else { 0x111111 })),
                 3,
             );
+            let label_style = TextStyle::new(5.0, rgb8_hex(0xffffff));
             draw_text_f(
                 platform,
                 format_args!("{}", entry.label),
                 Vec2::new(11.0, (y + 19) as f32),
-                TextStyle::new(5.0, rgb8_hex(0xffffff)),
+                label_style,
             );
+            let label_end_x = 11.0 + text_width(entry.label, label_style.scale, label_style.font);
 
             if selected && self.editing_value {
                 self.value_input.pos = IVec2::new(200, y + 2);
                 self.value_input.draw(platform, true);
             } else {
-                let value = self.resolve_entry_value(entry.display, platform);
+                let value = self.resolve_entry_value(entry.display, platform, app_names);
                 let color = rgb8_hex(if selected { 0xffff00 } else { 0xaaaaaa });
-                draw_entry_value(platform, value, y, color);
+                draw_entry_value(platform, value, y, color, label_end_x);
             }
         }
 
@@ -376,11 +480,12 @@ impl SettingsMenu {
         );
     }
 
-    fn resolve_entry_value(
+    fn resolve_entry_value<'a>(
         &self,
         display: SettingDisplay,
         platform: &dyn IcPlatform,
-    ) -> EntryValue {
+        app_names: &[&'a str],
+    ) -> EntryValue<'a> {
         match display {
             SettingDisplay::Integer {
                 kind,
@@ -407,6 +512,7 @@ impl SettingsMenu {
                 label: match kind {
                     ChoiceSettingKind::KeyMode => self.key_mode.label(),
                     ChoiceSettingKind::Font => fonts::system_font().label(),
+                    ChoiceSettingKind::StartupApp => self.startup_app.label(app_names),
                 },
             },
         }
@@ -421,7 +527,15 @@ impl SettingsMenu {
     }
 }
 
-fn draw_entry_value(platform: &mut dyn IcPlatform, value: EntryValue, y: i32, color: RGB8) {
+/// `label_end_x` is where the setting's label ends, which a long value must
+/// stay clear of.
+fn draw_entry_value(
+    platform: &mut dyn IcPlatform,
+    value: EntryValue,
+    y: i32,
+    color: RGB8,
+    label_end_x: f32,
+) {
     match value {
         EntryValue::Integer { value, suffix } => {
             draw_text_f(
@@ -432,11 +546,26 @@ fn draw_entry_value(platform: &mut dyn IcPlatform, value: EntryValue, y: i32, co
             );
         }
         EntryValue::Choice { label } => {
+            // Long values (app names) end at the row's right edge, using the
+            // room up to the setting's label, and shrink if that's not enough.
+            const RIGHT: f32 = 310.0;
+            let mut style = TextStyle::new(5.0, color);
+            let width = text_width(label, style.scale, style.font);
+            let x = if 205.0 + width <= RIGHT {
+                205.0
+            } else {
+                let room = RIGHT - label_end_x - 12.0;
+                if width > room {
+                    style.scale = (style.scale * room / width).max(MIN_CHOICE_SCALE);
+                }
+                style = style.align(HAlign::Right);
+                RIGHT
+            };
             draw_text_f(
                 platform,
                 format_args!("{}", label),
-                Vec2::new(205.0, (y + 19) as f32),
-                TextStyle::new(5.0, color),
+                Vec2::new(x, (y + 19) as f32),
+                style,
             );
         }
         EntryValue::Checkbox { checked } => {
@@ -485,6 +614,7 @@ mod tests {
                 key_mode: KeyMode::Sticky,
                 show_memory,
                 font: FontId::Classic,
+                startup_app: StartupApp::App(0xDEAD_BEEF),
             };
             assert!(StoredSettings::decode(&settings.encode()) == Some(settings));
         }
@@ -508,6 +638,7 @@ mod tests {
             key_mode: KeyMode::Normal,
             show_memory: false,
             font: FontId::Futural,
+            startup_app: StartupApp::Menu,
         }
         .encode();
         bytes[8] |= 0x80;
