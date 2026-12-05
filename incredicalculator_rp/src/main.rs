@@ -1704,6 +1704,8 @@ async fn main(spawner: Spawner) {
     let mut screen_dirty = false;
     // An input held back for the next update; see the drain below.
     let mut deferred_input: Option<InputBufferEvent> = None;
+    // Keys whose press woke the screen; their releases are dropped too.
+    let mut wake_keys = 0u32;
     let mut audio_is_running = false;
     info!("audio idle: no active voices; waiting for input");
     loop {
@@ -1828,13 +1830,27 @@ async fn main(spawner: Spawner) {
             changed_keys |= key_bit;
             match event.movement {
                 KeyMovement::Up => {
-                    debug!("input key={} up", event.key as usize);
-                    icalc.key_up(event.key);
+                    if wake_keys & key_bit != 0 {
+                        // The release of a key that only woke the screen.
+                        wake_keys &= !key_bit;
+                    } else {
+                        debug!("input key={} up", event.key as usize);
+                        icalc.key_up(event.key);
+                    }
                 }
                 KeyMovement::Down => {
+                    // A press that wakes a sleeping screen only wakes it; the
+                    // shell never sees it (or its release), so it can't type
+                    // into an app the user couldn't see.
+                    let waking = ic_rp_platform.display_sleep_requested == Some(true);
                     ic_rp_platform.record_key_activity();
-                    debug!("input key={} down", event.key as usize);
-                    icalc.key_down(event.key);
+                    if waking {
+                        debug!("input key={} down woke the screen", event.key as usize);
+                        wake_keys |= key_bit;
+                    } else {
+                        debug!("input key={} down", event.key as usize);
+                        icalc.key_down(event.key);
+                    }
                 }
             }
             inputs_changed = true;
