@@ -1487,7 +1487,15 @@ async fn main(spawner: Spawner) {
     // Sample once before display initialization; later key presses are normal input.
     let enter_bootsel = key_matrix.scan()[IcKey::Super as usize];
 
-    let _led = Output::new(p.PIN_22, Level::Low);
+    // On a normal boot the LED stays lit while the display initializes.
+    let mut led = Output::new(
+        p.PIN_22,
+        if enter_bootsel {
+            Level::Low
+        } else {
+            Level::High
+        },
+    );
     let rst = p.PIN_47;
     let display_cs = p.PIN_45;
     let dcx = p.PIN_42;
@@ -1570,6 +1578,7 @@ async fn main(spawner: Spawner) {
         )
         .await
         .unwrap();
+    led.set_low();
 
     // set up i2c
     // Default I2C config enables internal pull-up resistors.
