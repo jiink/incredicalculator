@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           # Full history and tags so the firmware version reads the tag name
-          # and the release notes can list commits since the previous version.
+          # and the release notes can link to the previous version.
           fetch-depth: 0
 
       - name: Install Rust (version from rust-toolchain.toml)
@@ -56,19 +56,18 @@ jobs:
         run: |
           version=$(git describe --tags --match "v[0-9]*" --always)
           if [ "$version" != "$TAG" ]; then
-            echo "Firmware version is '$version', expected '$TAG'" >&2
+            echo "Firmware version is '$version', expected '$TAG'." >&2
+            echo "Is another version tag on the same commit? Tags here: $(git tag --points-at HEAD | xargs)" >&2
             exit 1
           fi
           prev=$(git describe --tags --abbrev=0 --match "v[0-9]*" "$TAG^" 2>/dev/null || true)
           {
-            echo "**▶ [Try it in your browser](${PAGES_URL}sim/)** · [Write a script](${PAGES_URL}editor/)"
+            echo "[Try it in your browser](${PAGES_URL}sim/)"
             echo
             echo "To flash: hold Super while powering on to enter BOOTSEL mode, then drag \`incredicalculator_rp.uf2\` onto the drive that appears."
             if [ -n "$prev" ]; then
               echo
-              echo "## Changes since $prev"
-              echo
-              git log --no-merges --format='- %s (%h)' "$prev..$TAG"
+              echo "See all changes since last release [here](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/${prev}...${TAG})"
             fi
           } > notes.md
           gh release create "$TAG" target/thumbv8m.main-none-eabihf/release/incredicalculator_rp.uf2 \
