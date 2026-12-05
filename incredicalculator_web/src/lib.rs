@@ -14,6 +14,8 @@ thread_local! {
     static SCRIPTS_VERSION: Cell<u32> = const { Cell::new(0) };
     /// Log lines not yet collected by the page with [`take_logs`].
     static LOGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// Set by [`use_default_settings`]: ignore saved settings and save none.
+    static DEFAULT_SETTINGS: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Most log lines kept for the page; older ones are dropped first.
@@ -247,11 +249,17 @@ impl IcPlatform for BrowserPlatform {
     }
 
     fn load_settings(&mut self) -> Option<[u8; SETTINGS_STORAGE_LEN]> {
+        if DEFAULT_SETTINGS.get() {
+            return None;
+        }
         let hex = local_storage()?.get_item(SETTINGS_STORAGE_KEY).ok()??;
         decode_hex(&hex)
     }
 
     fn save_settings(&mut self, data: &[u8; SETTINGS_STORAGE_LEN]) {
+        if DEFAULT_SETTINGS.get() {
+            return;
+        }
         let Some(storage) = local_storage() else {
             return;
         };
@@ -448,6 +456,14 @@ pub fn example_scripts() -> Vec<String> {
         .iter()
         .flat_map(|&(name, source)| [name.into(), source.into()])
         .collect()
+}
+
+/// Makes this page's shell start with the default settings, leaving the saved
+/// ones alone: it neither loads them nor saves changes over them. Call before
+/// the first [`tick`], since the shell loads its settings then.
+#[wasm_bindgen]
+pub fn use_default_settings() {
+    DEFAULT_SETTINGS.set(true);
 }
 
 /// Deletes the saved settings. The running shell keeps its current values, so

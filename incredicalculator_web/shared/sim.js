@@ -57,12 +57,18 @@ function buildShell() {
  *   so the page can have text fields. Held keys are let up when it loses
  *   focus.
  *
+ * `settings` picks which settings the calculator uses:
+ * - 'saved' (the default): the ones saved in the browser, and changes are
+ *   saved there.
+ * - 'default': the defaults, for a demo that should look the same to
+ *   everyone. Changes made in it aren't saved.
+ *
  * Resolves to an object with the wasm functions (`wasm`), `requestFrame()`
  * to redraw after changing something from outside, `onLog(callback)` to
  * receive each log line, and the `shell`, `displaySlot` and `canvas`
  * elements.
  */
-export async function mountSimulator(container, { keyboard = 'document' } = {}) {
+export async function mountSimulator(container, { keyboard = 'document', settings = 'saved' } = {}) {
   const { shell, slot, canvas } = buildShell();
   container.append(shell);
 
@@ -264,12 +270,75 @@ export async function mountSimulator(container, { keyboard = 'document' } = {}) 
   await init();
   labelKeys();
   wasm.start();
+  // The shell loads its settings on its first update.
+  if (settings === 'default') {
+    wasm.use_default_settings();
+  }
   ready = true;
   requestFrame();
 
   return {
     wasm,
     requestFrame,
+    /**
+     * Presses and lets up each key in `codes` (`KeyboardEvent.code`s) in
+     * turn, as if typed, without sound. An entry may be an array of a
+     * modifier and a key, such as `['ShiftLeft', 'Digit1']`, for the key with
+     * that modifier in effect. Works in every Shift and Super key mode
+     * (Normal, Sticky, Toggle), and leaves no modifier latched afterwards.
+     */
+    pressKeys(codes) {
+      // The shell reads key presses as changes between updates, so each
+      // step needs its own `tick`.
+      const press = (code) => {
+        wasm.key_down(code);
+        wasm.tick();
+      };
+      const release = (code) => {
+        wasm.key_up(code);
+        wasm.tick();
+      };
+      const modifiers = [
+        { code: 'ShiftLeft', bit: 1 },
+        { code: 'ControlLeft', bit: 2 },
+      ];
+      const isModifier = (code) => /^(Shift|Control|Meta)(Left|Right)$/.test(code);
+      const bitOf = (code) => (code.startsWith('Shift') ? 1 : 2);
+      // Presses the modifiers whose state differs from `wanted` (bits, as
+      // from `modifiers_in_effect`): one pressed while off turns it on (held
+      // in Normal mode, latched in the others), and one tapped while latched
+      // turns it off. Returns the codes left held down.
+      const setModifiers = (wanted) => {
+        const held = [];
+        for (const { code, bit } of modifiers) {
+          const inEffect = (wasm.modifiers_in_effect() & bit) !== 0;
+          if (inEffect === ((wanted & bit) !== 0)) {
+            continue;
+          }
+          press(code);
+          if (wanted & bit) {
+            held.push(code);
+          } else {
+            release(code);
+          }
+        }
+        return held;
+      };
+
+      for (const entry of codes) {
+        const chord = Array.isArray(entry) ? entry : [entry];
+        const keys = chord.filter((code) => !isModifier(code));
+        const wanted = chord.filter(isModifier).reduce((bits, code) => bits | bitOf(code), 0);
+        const held = setModifiers(wanted);
+        for (const code of keys) {
+          press(code);
+          release(code);
+        }
+        held.forEach(release);
+      }
+      setModifiers(0);
+      requestFrame();
+    },
     /** Calls `callback(line)` for each log line, such as a script's `log`. */
     onLog(callback) {
       logListeners.push(callback);
