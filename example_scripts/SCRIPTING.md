@@ -1,6 +1,9 @@
 > [!WARNING]
 > AI wrote this. I don't like this, and I didn't even read it. A real version is coming soon-ish... if people want it... :|
 
+>  [!NOTE]
+> You can see example scripts [here](https://github.com/jiink/incredicalculator/tree/main/example_scripts)!
+
 # Incredicalculator scripting quick reference
 
 A scripted app is one Lua 5.4 file (`.lua`, at most **16 KiB**). Each file in
