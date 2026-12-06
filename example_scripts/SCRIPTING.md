@@ -1,4 +1,8 @@
 > [!WARNING]
+> Scripting is an experimental feature.
+> There may be missing things, things that don't work, and things that will break or change in the future.
+
+> [!WARNING]
 > AI wrote this. I don't like this, and I didn't even read it. A real version is coming soon-ish... if people want it... :|
 
 >  [!NOTE]
