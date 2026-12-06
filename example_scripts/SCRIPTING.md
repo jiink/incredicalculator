@@ -3,7 +3,7 @@
 > There may be missing things, things that don't work, and things that will break or change in the future.
 
 > [!WARNING]
-> AI wrote this. I don't like this, and I didn't even read it. A real version is coming soon-ish... if people want it... :|
+> AI wrote this. I don't like this, and I didn't even read it. A real version - perhaps similar to the [TIC-80 wiki](https://github.com/nesbox/TIC-80/wiki/API) - is coming soon-ish... if people want it... :|
 
 >  [!NOTE]
 > You can see example scripts [here](https://github.com/jiink/incredicalculator/tree/main/example_scripts)!
@@ -195,6 +195,8 @@ The screen is **320 × 240** with (0, 0) at the top left. Colors are integers `0
 - **Line breaks:** `"\n"` starts a new line `2.5 × size` pixels lower.
 
 ## Vector graphics: `vitmap`
+
+Vitmaps can be authored here: https://jiink.github.io/vitmap-maker/
 
 Paste a vitmap exported from the vitmap editor (a `VM1:...` string) to draw shapes and animations without listing their points yourself.
 
